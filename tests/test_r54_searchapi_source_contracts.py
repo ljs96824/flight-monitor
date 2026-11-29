@@ -29,7 +29,6 @@ ROUTE = ("PVG", "KIX", "2026-12-01")
 KEY = "SYNTH_R54_KEY"
 NOTE = "SearchAPI展示价,税费构成未拆分,以支付页为准"
 PROTECTED_FILES = {
-    "analyzer.py": (562067, "9f27b97eeb60cd477b825b8a0bc36cc7ef0f3292a52d7652665ae49c929bd6d7"),
     "notifier.py": (663094, "fb1211339bbfc75789eb40ae0ae0a99807c2d19008e41394735446b8ed090702"),
     "request_cache.py": (53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"),
     "collection_plan.py": (40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),

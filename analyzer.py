@@ -68,6 +68,7 @@ from airlines import (
 )
 from log_utils import safe_log
 from mixed_cabin import (_business_price_map, _flight_key as _mixed_flight_key,
+                         _dated_flight_key as _mixed_dated_flight_key,
                          match_mixed_cabin_combinations, match_mixed_cabin_oneway_strict,
                          match_mixed_cabin_roundtrip_strict, strict_leg_identity)
 from observations_store import get_current_round
@@ -11093,7 +11094,7 @@ def _roundtrip_leg_pool(flights, business_flights, *, preferences, passengers, r
             if compare_per_person:
                 comparable = resolve_checked_baggage_fee_in_scope(
                     flight, visible_scope="per_person_oneway", **fee_args)["calculable"]
-        match = business.get(_mixed_flight_key(flight)) if business else None
+        match = business.get(_mixed_dated_flight_key(flight)) if business else None
         ticket_bound = leg_ticket
         if match is not None:
             tree = build_display_prices(None, None, passengers, route_type, cabin_allocation=allocation,
