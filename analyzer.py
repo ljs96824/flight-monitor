@@ -4912,7 +4912,41 @@ def calc_buy_vs_wait_risk(
     }
 
 
-def _history_prices_for_combo(price_history, combo: str) -> list[float]:
+def _finite_positive_amount(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount > 0 else None
+
+
+def _anomaly_cabin_key(item: dict | None) -> str:
+    item = item or {}
+    cabin = str(item.get("cabin_class") or item.get("cabin") or "").strip().lower()
+    return {"经济舱": "economy", "商务舱": "business", "公务舱": "business",
+            "头等舱": "first", "超级经济舱": "premium_economy"}.get(cabin, cabin or "economy")
+
+
+def _anomaly_depart_date(flight: dict | None) -> str:
+    flight = flight or {}
+    segments = flight.get("segments")
+    first = segments[0] if isinstance(segments, (tuple, list)) and segments and isinstance(segments[0], dict) else {}
+    for source, keys in ((flight, ("departure_date", "depart_date", "date")),
+                         (first, ("dep_date", "departure_date", "dep_time", "departure_time")),
+                         (flight, ("departure_time", "dep_time"))):
+        for key in keys:
+            day = str(source.get(key) or "").strip()[:10]
+            if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+                try:
+                    return date.fromisoformat(day).isoformat()
+                except ValueError:
+                    continue
+    return ""
+
+
+def _history_prices_for_combo(price_history, combo: str, cabin_class: str | None = None) -> list[float]:
     """Extract historical prices for one flight combo from flexible history shapes."""
     if not price_history or not combo:
         return []
@@ -4920,11 +4954,13 @@ def _history_prices_for_combo(price_history, combo: str) -> list[float]:
     normalized_combo = combo.replace(" ", "").upper()
 
     if isinstance(price_history, dict):
+        by_flight = price_history.get("by_flight")
+        by_flight = by_flight if isinstance(by_flight, dict) else {}
         candidates = (
             price_history.get(combo)
             or price_history.get(normalized_combo)
-            or price_history.get("by_flight", {}).get(combo)
-            or price_history.get("by_flight", {}).get(normalized_combo)
+            or by_flight.get(combo)
+            or by_flight.get(normalized_combo)
         )
         if candidates is None:
             candidates = price_history.get("records") or price_history.get("history")
@@ -4933,25 +4969,29 @@ def _history_prices_for_combo(price_history, combo: str) -> list[float]:
 
     prices = []
     for item in candidates or []:
+        # Older history rows have no cabin label and describe economy fares only.
+        if cabin_class is not None and _anomaly_cabin_key(item if isinstance(item, dict) else None) != cabin_class:
+            continue
         if isinstance(item, dict):
             item_combo = item.get("flight_combo") or item.get("combo")
             if item_combo and item_combo.replace(" ", "").upper() != normalized_combo:
                 continue
-            price = _to_float(item.get("price") or item.get("current_min_price"))
+            value = item.get("price")
+            price = _finite_positive_amount(item.get("current_min_price") if value is None else value)
         elif isinstance(item, (list, tuple)):
             if len(item) >= 3:
                 item_combo = str(item[0])
                 if item_combo.replace(" ", "").upper() != normalized_combo:
                     continue
-                price = _to_float(item[2])
+                price = _finite_positive_amount(item[2])
             elif len(item) >= 2:
-                price = _to_float(item[1])
+                price = _finite_positive_amount(item[1])
             else:
                 price = None
         else:
-            price = _to_float(item)
+            price = _finite_positive_amount(item)
 
-        if price is not None and price > 0:
+        if price is not None:
             prices.append(price)
 
     return prices
@@ -4975,6 +5015,8 @@ def _source_price_entries(flight: dict) -> list[dict]:
 def _add_anomaly(anomalies: list[dict], anomaly: dict, seen: set[tuple]) -> None:
     key = (
         anomaly.get("flight_combo"),
+        anomaly.get("cabin_class"),
+        anomaly.get("departure_date"),
         anomaly.get("type"),
         anomaly.get("severity"),
         anomaly.get("message"),
@@ -4987,26 +5029,23 @@ def _add_anomaly(anomalies: list[dict], anomaly: dict, seen: set[tuple]) -> None
 
 def detect_price_anomalies(flights, price_history=None):
     """Detect statistical, historical, source, and time-series price anomalies."""
-    valid_flights = [
-        flight for flight in flights or []
-        if _to_float(flight.get("price")) is not None
-    ]
-    prices = [_to_float(flight.get("price")) for flight in valid_flights]
-    prices = [price for price in prices if price is not None and price > 0]
-
+    offers = []
+    by_cabin = {}
+    for flight in flights or []:
+        if isinstance(flight, dict) and (price := _finite_positive_amount(flight.get("price"))) is not None:
+            cabin = _anomaly_cabin_key(flight)
+            offers.append((flight, price, cabin, _anomaly_depart_date(flight)))
+            by_cabin.setdefault(cabin, []).append(price)
+    stats = {cabin: (statistics.mean(values), statistics.stdev(values) if len(values) >= 2 else 0)
+             for cabin, values in by_cabin.items()}
     anomalies = []
     seen = set()
-    if not prices:
-        return anomalies
-
-    avg_price = statistics.mean(prices)
-    std_dev = statistics.stdev(prices) if len(prices) >= 2 else 0
-
-    for flight in valid_flights:
-        price = _to_float(flight.get("price"))
-        if price is None or price <= 0:
-            continue
-
+    grouped = {}
+    for flight, price, cabin, day in offers:
+        identity = {"cabin_class": cabin}
+        if day:
+            identity["departure_date"] = day
+        avg_price, std_dev = stats[cabin]
         combo = flight.get("flight_combo", "")
         z_score = (price - avg_price) / std_dev if std_dev else 0
 
@@ -5024,6 +5063,7 @@ def detect_price_anomalies(flights, price_history=None):
                 anomalies,
                 {
                     "type": anomaly_type,
+                    **identity,
                     "severity": severity,
                     "flight_combo": combo,
                     "price": price,
@@ -5036,7 +5076,7 @@ def detect_price_anomalies(flights, price_history=None):
                 seen,
             )
 
-        history_prices = _history_prices_for_combo(price_history, combo)
+        history_prices = _history_prices_for_combo(price_history, combo, cabin_class=cabin)
         if history_prices:
             history_min = min(history_prices)
             if price < history_min * 0.85:
@@ -5044,6 +5084,7 @@ def detect_price_anomalies(flights, price_history=None):
                     anomalies,
                     {
                         "type": "疑似bug票价",
+                        **identity,
                         "severity": "alert",
                         "flight_combo": combo,
                         "price": price,
@@ -5056,14 +5097,15 @@ def detect_price_anomalies(flights, price_history=None):
                     seen,
                 )
 
-        previous_price = _to_float(flight.get("previous_price"))
-        if previous_price and previous_price > 0:
+        previous_price = _finite_positive_amount(flight.get("previous_price"))
+        if previous_price is not None:
             change_pct = (price - previous_price) / previous_price * 100
             if abs(change_pct) > 30:
                 _add_anomaly(
                     anomalies,
                     {
                         "type": "价格剧烈波动",
+                        **identity,
                         "severity": "warning",
                         "flight_combo": combo,
                         "price": price,
@@ -5077,35 +5119,24 @@ def detect_price_anomalies(flights, price_history=None):
                     seen,
                 )
 
-    grouped = {}
-    for flight in valid_flights:
-        combo = (flight.get("flight_combo") or "").replace(" ", "").upper()
-        if not combo:
+        normalized_combo = (combo or "").replace(" ", "").upper()
+        if not normalized_combo:
             continue
-        grouped.setdefault(combo, [])
-        source_entries = _source_price_entries(flight)
-        if source_entries:
-            for entry in source_entries:
-                source_price = _to_float(entry.get("price"))
-                if source_price is not None and source_price > 0:
-                    grouped[combo].append(
-                        {
-                            "source": entry.get("source") or entry.get("data_source"),
-                            "price": source_price,
-                            "flight_combo": flight.get("flight_combo"),
-                        }
-                    )
-        else:
-            grouped[combo].append(
-                {
-                    "source": flight.get("data_source") or flight.get("source"),
-                    "price": _to_float(flight.get("price")),
-                    "flight_combo": flight.get("flight_combo"),
-                }
-            )
+        source_entries = _source_price_entries(flight) or [
+            {"source": flight.get("data_source") or flight.get("source"), "price": price}
+        ]
+        for entry in source_entries:
+            source_price = _finite_positive_amount(entry.get("price"))
+            if source_price is None:
+                continue
+            entry_cabin = _anomaly_cabin_key(entry) if entry.get("cabin_class") or entry.get("cabin") else cabin
+            grouped.setdefault((normalized_combo, entry_cabin, day), []).append({
+                "source": entry.get("source") or entry.get("data_source"),
+                "price": source_price,
+                "flight_combo": combo,
+            })
 
-    for entries in grouped.values():
-        entries = [entry for entry in entries if entry.get("price")]
+    for (_, cabin, day), entries in grouped.items():
         if len(entries) < 2:
             continue
         min_entry = min(entries, key=lambda item: item["price"])
@@ -5118,6 +5149,8 @@ def detect_price_anomalies(flights, price_history=None):
                 anomalies,
                 {
                     "type": "来源价格矛盾",
+                    "cabin_class": cabin,
+                    **({"departure_date": day} if day else {}),
                     "severity": "warning",
                     "flight_combo": min_entry.get("flight_combo"),
                     "min_price": min_entry["price"],
@@ -7591,7 +7624,7 @@ def calc_execution_grade(flight: dict, hard_constraints=None) -> dict:
     """Calculate whether a shown option is actionable enough to execute."""
     hard_constraints = hard_constraints or {}
     reasons = []
-    price = _to_float(flight.get("price")) or 0
+    price = _finite_positive_amount(flight.get("price"))
     risk = flight.get("execution_risk") or calc_execution_risk(flight)
     fare = flight.get("fare_verification") or {}
     price_advice = flight.get("price_advice") or {}
@@ -7602,13 +7635,18 @@ def calc_execution_grade(flight: dict, hard_constraints=None) -> dict:
     if fare.get("issues"):
         reasons.extend(fare.get("issues")[:2])
 
-    if price <= 0 or price_advice.get("level") == "over_budget":
+    if price is None or price_advice.get("level") == "over_budget":
         grade = "D"
         grade_label = "D级 - 不推荐"
     elif companions in {"with_elderly", "with_child", "with_elderly_child", "with_both"} and transfer.get("level") == "high":
         grade = "D"
         grade_label = "D级 - 不推荐（中转风险高，不适合老人/小孩）"
         reasons.append("中转风险高，不适合老人/小孩")
+    elif price_advice.get("level") == "above_target":
+        if risk.get("level") == "high" or fare.get("level") == "mismatch":
+            grade, grade_label = "C", "C级 - 仅供参考"
+        else:
+            grade, grade_label = "B", "B级 - 建议确认后购买"
     elif risk.get("level") == "low" and price_advice.get("level") in {"below_target", "within_tolerance"}:
         grade = "A"
         grade_label = "A级 - 强烈建议"
@@ -7739,22 +7777,22 @@ def generate_decision_summary(
     execution_grade=None,
 ) -> dict:
     """Generate a compact decision summary for the notification top card."""
-    lowest = _to_float(lowest_price)
-    target = _to_float(target_price)
-    max_b = _to_float(max_budget)
+    lowest = _finite_positive_amount(lowest_price)
+    target = _finite_positive_amount(target_price)
+    max_b = _finite_positive_amount(max_budget)
     confidence = confidence or {}
     execution_grade = execution_grade or "C"
 
     if lowest is None:
         price_judgment = "暂无有效价格"
+    elif max_b is not None and lowest > max_b:
+        price_judgment = "超出预算"
     elif target and lowest <= target:
         price_judgment = "偏低，已达理想价"
     elif target and lowest <= target * 1.05:
         price_judgment = "接近理想价"
     elif max_b and lowest <= max_b:
         price_judgment = "在预算内但高于理想价"
-    elif max_b and lowest > max_b:
-        price_judgment = "超出预算"
     else:
         price_judgment = "需要结合历史价格判断"
 
@@ -8736,7 +8774,7 @@ def evaluate_purchase_budget(
 
     current = _to_float(unit_roundtrip)
     target = _to_float(target_price)
-    maximum = _to_float(max_budget)
+    maximum = _finite_positive_amount(max_budget)
     if current is None:
         status = "no_price"
     elif maximum is not None and current > maximum:
@@ -10157,27 +10195,33 @@ def resolve_low_price_alert_state(
 def price_tolerance_advice(
     price, target_price=None, tolerance=100, max_budget=None
 ) -> dict | None:
-    current = _to_float(price)
-    target = _to_float(target_price)
-    tolerance_value = _to_float(tolerance)
-    max_budget_value = _to_float(max_budget)
-    if current is None or current <= 0 or target is None or target <= 0:
+    current = _finite_positive_amount(price)
+    target = _finite_positive_amount(target_price)
+    max_budget_value = _finite_positive_amount(max_budget)
+    if current is None or target is None:
         return None
-    tolerance_value = tolerance_value if tolerance_value is not None else 100
+    try:
+        tolerance_value = 100.0 if isinstance(tolerance, bool) or tolerance is None else float(tolerance)
+    except (ValueError, TypeError, OverflowError):
+        tolerance_value = 100.0
+    tolerance_value = max(0.0, tolerance_value) if math.isfinite(tolerance_value) else 100.0
     buy_upper = target + tolerance_value
 
-    if current <= target:
+    if max_budget_value is not None and current > max_budget_value:
+        level = "over_budget"
+        label = "超出最高预算，不推荐"
+    elif current <= target:
         level = "below_target"
         label = "低于理想价，建议确认购买"
     elif current <= buy_upper:
         level = "within_tolerance"
         label = "在可接受浮动范围内，建议购买"
-    elif max_budget_value and current <= max_budget_value:
+    elif max_budget_value is not None:
         level = "within_budget"
         label = "高于理想区间，仅刚需建议购买"
     else:
-        level = "over_budget"
-        label = "超出最高预算，不推荐"
+        level = "above_target"
+        label = "高于理想浮动区间，建议观望"
 
     return {
         "level": level,
