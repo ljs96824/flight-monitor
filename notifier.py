@@ -857,6 +857,7 @@ def _attach_source_price_anomalies_to_plans(
 
 
 def _flight_price_text(flight: dict) -> str:
+    flight = flight if isinstance(flight, dict) else {}
     entries = _source_price_entries_for_display(flight)
     prices = [entry["price"] for entry in entries]
     own_price = _valid_price_float(flight.get("price"))
@@ -875,6 +876,8 @@ def _flight_price_text(flight: dict) -> str:
 
     source = _compact_source_label(flight)
     collected_at = _collected_time_text(flight)
+    if collected_at in ("", "时间待确认", "采集时间待确认"):
+        return f"{price_part} (来源:{source}, 采集时间待确认)"
     return f"{price_part} (来源:{source}, 采集于{collected_at})"
 
 
@@ -1897,20 +1900,25 @@ def _collected_time_text(flight: dict) -> str:
     collected_at = _collected_datetime(flight)
     if collected_at:
         return collected_at.strftime("%H:%M")
-    return datetime.now().strftime("%H:%M")
+    return "时间待确认"
 
 
 def _collected_datetime(flight: dict) -> datetime | None:
-    raw_value = (
-        flight.get("collected_at")
-        or flight.get("snapshot_time")
-        or flight.get("fetched_at")
-    )
-    if raw_value:
-        try:
-            return datetime.fromisoformat(str(raw_value).replace("Z", "+00:00"))
-        except ValueError:
-            return None
+    stack = [flight]
+    seen = set()
+    while stack:
+        item = stack.pop()
+        if not isinstance(item, dict) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        for key in ("collected_at", "snapshot_time", "fetched_at"):
+            raw = item.get(key)
+            if raw is not None and not isinstance(raw, bool):
+                parsed = _freshness_timestamp(raw)
+                if parsed is not None:
+                    return parsed
+        keys = ("outbound", "return", "outbound_flight", "return_flight", "main_flight", "flight")
+        stack.extend(item[key] for key in reversed(keys) if isinstance(item.get(key), dict))
     return None
 
 
@@ -1992,17 +2000,22 @@ def _execution_advice_lines(
     return lines
 
 def _message_collected_time(analysis_result: dict, route_info: dict) -> str:
-    for flight in analysis_result.get("all_flights") or []:
-        collected_at = _collected_datetime(flight)
-        if collected_at:
-            return collected_at.strftime("%Y-%m-%d %H:%M")
-    value = route_info.get("collected_at") or analysis_result.get("collected_at")
-    if value:
-        try:
-            return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M")
-        except ValueError:
-            pass
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
+    analysis = analysis_result if isinstance(analysis_result, dict) else {}
+    rt, out, ret = (v if isinstance(v, dict) else {} for v in
+                    (analysis.get(k) for k in ("round_trip_analysis", "outbound_analysis", "return_analysis")))
+    for group in (analysis.get("all_flights"), rt.get("top_combinations"), rt.get("combinations"),
+                  out.get("all_flights"), ret.get("all_flights")):
+        for item in group if isinstance(group, (list, tuple)) else ():
+            stamp = _collected_datetime(item)
+            if stamp is not None:
+                return stamp.strftime("%Y-%m-%d %H:%M")
+    for container in (route_info, analysis, out, ret):
+        raw = container.get("collected_at") if isinstance(container, dict) else None
+        if raw is not None and not isinstance(raw, bool):
+            stamp = _freshness_timestamp(raw)
+            if stamp is not None:
+                return stamp.strftime("%Y-%m-%d %H:%M")
+    return "时间待确认"
 
 
 def _time_with_timezone(time_text: str, airport_code: str, show_timezone: bool) -> str:
@@ -2734,12 +2747,16 @@ def _decision_prices(
     return current, target, max_budget
 
 
+def _positive_action_amount(value):
+    return None if isinstance(value, bool) else _valid_price_float(value)
+
+
 def _action_zone_label(current, target, max_budget) -> str:
-    current = _to_float(current)
-    target = _to_float(target)
-    max_budget = _to_float(max_budget)
+    current, target, max_budget = map(_positive_action_amount, (current, target, max_budget))
     if current is None:
         return "暂无有效价格"
+    if max_budget and current > max_budget:
+        return "不建议购买"
     if target and current <= target:
         return "强烈建议购买"
     if target and current <= target * 1.05:
@@ -2748,25 +2765,26 @@ def _action_zone_label(current, target, max_budget) -> str:
         return "可以考虑"
     if max_budget and current <= max_budget:
         return "仅刚需建议"
-    if max_budget and current > max_budget:
-        return "不建议购买"
     return "需要人工确认"
 
 
 def _action_threshold_lines(current, target, max_budget) -> list[str]:
-    target = _to_float(target)
-    max_budget = _to_float(max_budget)
-    current = _to_float(current)
+    current, target, max_budget = map(_positive_action_amount, (current, target, max_budget))
     if not target and not max_budget:
         return []
     lines = ["<b>🎯 你的操作区间：</b>"]
     if target:
-        lines.append(f"≤ {_price_text(target)}：强烈建议验证并购买")
-        lines.append(f"{_price_text(target)}-{_price_text(target * 1.05)}：仍值得购买")
+        first = min(target, max_budget) if max_budget else target
+        second = min(target * 1.05, max_budget) if max_budget else target * 1.05
+        lines.append(f"≤ {_price_text(first)}：强烈建议验证并购买")
+        if second > first:
+            lines.append(f"{_price_text(first)}-{_price_text(second)}：仍值得购买")
     if target and max_budget:
         midpoint = (target + max_budget) / 2
-        lines.append(f"{_price_text(target * 1.05)}-{_price_text(midpoint)}：可以考虑，但不是最佳价")
-        lines.append(f"{_price_text(midpoint)}-{_price_text(max_budget)}：仅刚需建议")
+        if second < midpoint < max_budget:
+            lines.append(f"{_price_text(second)}-{_price_text(midpoint)}：可以考虑，但不是最佳价")
+        if max(second, midpoint) < max_budget:
+            lines.append(f"{_price_text(max(second, midpoint))}-{_price_text(max_budget)}：仅刚需建议")
     if max_budget:
         lines.append(f"> {_price_text(max_budget)}：不建议购买")
     if current:
@@ -4919,6 +4937,8 @@ def _pushplus_freshness_line(payload: dict) -> str:
     if age is not None and age > 120:
         return "⚠️ 该价格已超过2小时未验证,仅供参考"
     collected = str(payload.get("collected_at") or "").strip()
+    if collected in ("时间待确认", "采集时间待确认"):
+        return "价格更新:采集时间待确认,建议30分钟内验证"
     if collected:
         time_text = _time_only(collected) or collected
     else:
@@ -4929,12 +4949,13 @@ def _pushplus_freshness_line(payload: dict) -> str:
 def _payload_freshness_text(payload: dict) -> str:
     age = _to_float(payload.get("freshness_minutes"))
     if age is None:
-        collected = str(payload.get("collected_at") or payload.get("run_started_at") or "").strip()
-        if collected:
-            try:
-                value = datetime.fromisoformat(collected.replace("Z", "+00:00"))
-                return value.strftime("%Y-%m-%d %H:%M采集")
-            except ValueError:
+        for key in ("collected_at", "run_started_at"):
+            raw = payload.get(key)
+            collected = "" if raw is None or isinstance(raw, bool) else str(raw).strip()
+            if collected not in ("", "时间待确认", "采集时间待确认"):
+                value = _freshness_timestamp(collected)
+                if value is not None:
+                    return value.strftime("%Y-%m-%d %H:%M采集")
                 return f"{collected[:16]}采集"
         return "采集时间待确认"
     if age < 1:
@@ -5127,11 +5148,17 @@ def _flight_is_direct_enough(flight: dict) -> bool:
 
 
 def _flight_is_daytime_enough(flight: dict) -> bool:
-    dep_hour = _hour_from_flight_time(flight.get("departure_time") or flight.get("dep_time"))
-    arr_hour = _hour_from_flight_time(flight.get("arrival_time") or flight.get("arr_time"))
-    dep_ok = dep_hour is None or 8 <= dep_hour <= 20
-    arr_ok = arr_hour is None or 9 <= arr_hour <= 21
-    return dep_ok and arr_ok
+    if not isinstance(flight, dict):
+        return False
+    segments = flight.get("segments")
+    segments = segments if isinstance(segments, (list, tuple)) else ()
+    first = segments[0] if segments and isinstance(segments[0], dict) else {}
+    last = segments[-1] if segments and isinstance(segments[-1], dict) else {}
+    dep = _hour_from_flight_time(flight.get("departure_time") or flight.get("dep_time")
+                                 or first.get("dep_time") or first.get("departure_time"))
+    arr = _hour_from_flight_time(flight.get("arrival_time") or flight.get("arr_time")
+                                 or last.get("arr_time") or last.get("arrival_time"))
+    return dep is not None and arr is not None and 8 <= dep <= 20 and 9 <= arr <= 21
 
 
 _PASSENGER_FRIENDLY_TAGS = {"亲子友好", "老人友好", "亲子/老人友好", "亲子·老人友好"}
@@ -5186,11 +5213,13 @@ def _apply_passenger_friendly_to_plans(plans: list[dict], passenger_profile: dic
             tags.append("低折腾")
         retained_tags = [part for part in _tag_parts(item.get("tags")) if part not in _PASSENGER_FRIENDLY_TAGS]
         item["tags"] = _append_unique_tags(" | ".join(retained_tags), tags[:5])
-        if tags:
+        if direct and daytime:
             item["friendly_reason"] = (
                 "白天直飞、行李和退改信息更清楚，适合老人/小孩同行；"
                 "系统已降低纯价格权重，优先执行稳定性。"
             )
+        elif friendly_tag:
+            item["friendly_reason"] = "直飞且行李信息明确，请核实出行时刻。"
         result.append(item)
     return result
 
@@ -6001,9 +6030,7 @@ def _trend_linechart_summary(history, ideal_price=None, current_price=None, low_
 
 
 def _payload_action_range(current, target, max_budget) -> dict:
-    current = _to_float(current)
-    target = _to_float(target)
-    max_budget = _to_float(max_budget)
+    current, target, max_budget = map(_positive_action_amount, (current, target, max_budget))
     ranges = []
     if target and max_budget:
         if max_budget <= target:
@@ -6012,16 +6039,14 @@ def _payload_action_range(current, target, max_budget) -> dict:
                 {"label": "不建议购买", "min": max_budget, "max": None, "text": f">{_price_text(max_budget)}"},
             ]
         else:
-            raw_bounds = [target, min(round(target * 1.05), max_budget), round((target + max_budget) / 2), max_budget]
-            bounds = sorted({float(bound) for bound in raw_bounds if bound is not None})
-            labels = ["强烈建议验证并购买", "值得购买", "可以考虑", "仅刚需建议"]
-            ranges.append({"label": labels[0], "min": None, "max": bounds[0], "text": f"≤{_price_text(bounds[0])}"})
-            previous = bounds[0]
-            for index, bound in enumerate(bounds[1:], start=1):
+            ranges.append({"label": "强烈建议验证并购买", "min": None, "max": target, "text": f"≤{_price_text(target)}"})
+            previous = target
+            for label, bound in (("值得购买", min(target * 1.05, max_budget)),
+                                 ("可以考虑", (target + max_budget) / 2), ("仅刚需建议", max_budget)):
                 if bound <= previous:
                     continue
                 ranges.append({
-                    "label": labels[min(index, len(labels) - 1)],
+                    "label": label,
                     "min": previous,
                     "max": bound,
                     "text": f"{_price_text(previous)}-{_price_text(bound)}",
@@ -6031,7 +6056,8 @@ def _payload_action_range(current, target, max_budget) -> dict:
     elif target:
         ranges = [
             {"label": "强烈建议验证并购买", "min": None, "max": target, "text": f"≤{_price_text(target)}"},
-            {"label": "继续观察", "min": target, "max": None, "text": f">{_price_text(target)}"},
+            {"label": "值得购买", "min": target, "max": target * 1.05, "text": f"{_price_text(target)}-{_price_text(target * 1.05)}"},
+            {"label": "继续观察", "min": target * 1.05, "max": None, "text": f">{_price_text(target * 1.05)}"},
         ]
     elif max_budget:
         ranges = [

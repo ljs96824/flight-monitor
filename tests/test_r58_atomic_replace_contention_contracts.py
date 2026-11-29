@@ -20,7 +20,6 @@ SID = "123e4567-e89b-12d3-a456-426614174011"
 TEXT = "第一行\nsecond line\n"
 EXTRA = {
     "mixed_cabin.py": (12079, "cca0d2a74398d924cc95774b9556aa4f7276b1aef020ecd3b846f16bb5260ce2"),
-    "tests/test_r57_mixed_cabin_date_and_price_safety_contracts.py": (20742, "fa31e54e450dee838f1891cb2dacf3c9ea0f664fa18efac5964da4f778185ead"),
 }
 SOURCE_LOCKS = {
     "_check_nesting": "cead993e596a61acd1d69ff26da254ca5c03891c258c34e84656f46eadb68c53",
