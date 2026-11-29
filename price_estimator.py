@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import math
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
 
 from log_utils import safe_log
 from source_profiles import ROUTE_TYPE_ALIASES
@@ -32,11 +33,17 @@ LCC_BAG_FEES = {
 
 def _to_float(value):
     try:
-        if value is None or value == "":
+        if value is None or isinstance(value, bool) or value == "":
             return None
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _positive_float(value):
+    number = _to_float(value)
+    return number if number is not None and number > 0 else None
 
 
 def _to_count(value, default=0):
@@ -181,11 +188,22 @@ def _passenger_label(passengers):
 
 def _to_decimal(value) -> Decimal | None:
     try:
-        if value is None or value == "":
+        if value is None or isinstance(value, bool) or value == "":
             return None
-        return Decimal(str(value))
-    except (InvalidOperation, TypeError, ValueError):
+        number = Decimal(str(value))
+        if not number.is_finite():
+            return None
+        # Reject amounts that cannot be rounded to whole yuan in this context.
+        if number.adjusted() >= getcontext().prec - 1:
+            number.quantize(Decimal("1"), rounding=DISPLAY_PRICE_ROUNDING)
+        return number
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
         return None
+
+
+def _positive_decimal(value):
+    number = _to_decimal(value)
+    return number if number is not None and number > 0 else None
 
 
 def round_display_price(value) -> int | None:
@@ -231,7 +249,7 @@ def build_display_prices(
                 counts = allocation[cabin]
                 if not sum(counts.values()):
                     continue
-                unit_decimal = _to_decimal(prices.get(cabin))
+                unit_decimal = _positive_decimal(prices.get(cabin))
                 if unit_decimal is None:
                     raise ValueError(f"{CABIN_LABELS[cabin]}舱{direction}缺少单价")
                 cabin_parts = []
@@ -318,7 +336,7 @@ def build_display_prices(
         }
 
     def build_leg(unit_price):
-        unit_decimal = _to_decimal(unit_price)
+        unit_decimal = _positive_decimal(unit_price)
         if unit_decimal is None:
             return None
         parts = []
@@ -362,17 +380,19 @@ def build_display_prices(
         }
 
     outbound = build_leg(outbound_unit_price)
-    ret = build_leg(return_unit_price) if return_unit_price is not None else None
+    has_return_arg = return_unit_price is not None
+    ret = build_leg(return_unit_price) if has_return_arg else None
+    complete = outbound is not None and (not has_return_arg or ret is not None)
     legs = [leg for leg in (outbound, ret) if leg]
-    total = sum(leg["total"] for leg in legs)
-    raw_total = sum((_to_decimal(leg["raw_total"]) or Decimal("0")) for leg in legs)
+    total = sum(leg["total"] for leg in legs) if complete else None
+    raw_total = sum(Decimal(str(leg["raw_total"])) for leg in legs) if complete else None
     passenger_count = sum(normalized.values()) or 1
     return {
         "outbound": outbound,
         "return": ret,
         "total": total,
-        "raw_total": float(raw_total),
-        "per_person_blended": round_display_price(Decimal(total) / passenger_count),
+        "raw_total": float(raw_total) if complete else None,
+        "per_person_blended": round_display_price(Decimal(total) / passenger_count) if complete else None,
         "passenger_count": passenger_count,
         "passengers": normalized,
         "passenger_label": _passenger_label(normalized),
@@ -391,9 +411,9 @@ def build_passenger_price_breakdown(unit_price, passengers, cabin=None, route_ty
     by the data source. Adult and elderly passengers use the adult reference
     fare; child/infant ratios depend on route type.
     """
-    price = _to_float(unit_price) or 0
+    price = _positive_float(unit_price)
     tree = build_display_prices(price, None, passengers, route_type)
-    leg = tree["outbound"] or {"parts": [], "total": 0}
+    leg = tree["outbound"] or {"parts": [], "total": None}
     parts = [
         {
             key: item.get(key)
@@ -442,35 +462,24 @@ def build_price_tiers(
     """Build the five public price scopes for one plan."""
     normalized = normalize_passengers_for_pricing(passengers)
     passenger_count = sum(normalized.values()) or 1
-    outbound = _to_float(outbound_unit_price) or 0
-    ret = _to_float(return_unit_price)
-    is_roundtrip = ret is not None
+    outbound = _positive_float(outbound_unit_price)
+    has_return_arg = return_unit_price is not None
+    ret = _positive_float(return_unit_price) if has_return_arg else None
+    is_roundtrip = has_return_arg and ret is not None
+    complete = outbound is not None and (not has_return_arg or ret is not None)
 
-    display_prices = build_display_prices(outbound, ret if is_roundtrip else None, normalized, route_type)
     outbound_breakdown = build_passenger_price_breakdown(outbound, normalized, cabin, route_type)
-    return_breakdown = build_passenger_price_breakdown(ret, normalized, cabin, route_type) if is_roundtrip else None
-    unit_roundtrip = outbound + (ret or 0)
-    total_ref = display_prices["total"]
-
-    explicit_estimated = _round_price(total_estimated)
-    if explicit_estimated is not None:
-        estimated_total = explicit_estimated
-    else:
-        est_outbound = _to_float(estimated_outbound)
-        est_return = _to_float(estimated_return)
-        if est_outbound is None:
-            est_outbound = outbound
-        if is_roundtrip and est_return is None:
-            est_return = ret
-        estimated_display = build_display_prices(
-            est_outbound,
-            est_return if is_roundtrip else None,
-            normalized,
-            route_type,
-        )
-        estimated_total = estimated_display["total"]
-
-    per_person = round_display_price(Decimal(estimated_total) / passenger_count) if passenger_count else estimated_total
+    unit_roundtrip = outbound + ret if complete and is_roundtrip else None
+    total_ref = estimated_total = per_person = None
+    if complete:
+        total_ref = build_display_prices(outbound, ret, normalized, route_type)["total"]
+        estimated_total = _round_price(_positive_float(total_estimated))
+        if estimated_total is None:
+            est_out = _positive_float(estimated_outbound) or outbound
+            est_ret = (_positive_float(estimated_return) or ret) if is_roundtrip else None
+            estimated_total = build_display_prices(est_out, est_ret, normalized, route_type)["total"]
+        if estimated_total is not None:
+            per_person = round_display_price(Decimal(estimated_total) / passenger_count)
     note = outbound_breakdown.get("note") or ""
     if passenger_count > 1:
         note = (
@@ -526,27 +535,35 @@ def _unique_airlines(flight: dict) -> list[str]:
 
 
 def _has_confirmed_checked_bag(flight: dict) -> bool:
-    fare_rules = flight.get("fare_rules") or {}
-    baggage = fare_rules.get("baggage") or {}
-    if (baggage.get("checked_pieces") or 0) > 0 or (baggage.get("checked_kg") or 0) > 0:
+    if not isinstance(flight, dict):
+        return False
+    def mapping(value):
+        return value if isinstance(value, dict) else {}
+
+    baggage = mapping(mapping(flight.get("fare_rules")).get("baggage"))
+    if baggage.get("included") is True and any(
+        _positive_float(baggage.get(key)) is not None for key in ("checked_pieces", "checked_kg")
+    ):
         return True
 
-    extra = flight.get("extra") or {}
-    detail = extra.get("baggage_detail") or {}
-    checked = detail.get("checked") or {}
-    if checked.get("is_free") and (checked.get("quantity") or 0) > 0:
+    extra = mapping(flight.get("extra"))
+    checked = mapping(mapping(extra.get("baggage_detail")).get("checked"))
+    if checked.get("is_free") is True and _positive_float(checked.get("quantity")) is not None:
         return True
 
-    for bag in extra.get("baggage") or []:
-        if isinstance(bag, dict) and bag.get("type") == "checked" and (bag.get("quantity") or 0) > 0:
-            return True
-    return False
+    bags = extra.get("baggage")
+    return isinstance(bags, list) and any(
+        isinstance(bag, dict) and bag.get("type") == "checked" and bag.get("is_free") is True
+        and _positive_float(bag.get("quantity")) is not None for bag in bags
+    )
 
 
 def calc_transaction_price(flight, hard_constraints):
     """计算预估交易价 = 展示价 + 各项费用。"""
 
-    display_price = _to_float(flight.get("price")) or 0
+    flight = flight if isinstance(flight, dict) else {}
+    hard_constraints = hard_constraints if isinstance(hard_constraints, dict) else {}
+    display_price = _positive_float(flight.get("price"))
     extra_items = []
     extra_total = 0
 
@@ -559,24 +576,22 @@ def calc_transaction_price(flight, hard_constraints):
         price_includes = "含税费、含燃油附加费、含机场建设费"
 
     airline = _airline_text(flight)
-    baggage_req = (hard_constraints or {}).get("baggage", "unknown")
+    baggage_req = hard_constraints.get("baggage", "unknown")
 
-    is_lcc = False
-    for lcc_name, fee in LCC_BAG_FEES.items():
-        if lcc_name in airline:
-            is_lcc = True
-            if baggage_req in ("required", "unknown") and not _has_confirmed_checked_bag(flight):
-                extra_total += fee
-                extra_items.append(
-                    {
-                        "name": "托运行李（20kg）",
-                        "amount": fee,
-                        "note": "廉航不含免费托运",
-                    }
-                )
-            break
+    fee = next((fee for name, fee in LCC_BAG_FEES.items() if name in airline), None)
+    is_lcc = fee is not None
+    if display_price is None:
+        return {
+            "display_price": None, "transaction_price": None, "estimated_price": None,
+            "extra_total": 0, "extra_cost": 0, "extra_items": [], "adjustments": [],
+            "price_range": [None, None], "price_excludes": ["基础票价缺失，暂无法估算实付价"],
+            "confidence": "low", "is_lcc": is_lcc, "price_includes": price_includes, "tax_included": True,
+        }
 
     if is_lcc:
+        if baggage_req in ("required", "unknown") and not _has_confirmed_checked_bag(flight):
+            extra_total += fee
+            extra_items.append({"name": "托运行李（20kg）", "amount": fee, "note": "廉航不含免费托运"})
         extra_total += 50
         extra_items.append(
             {"name": "选座费", "amount": 50, "note": "廉航默认随机分配"}
@@ -587,8 +602,9 @@ def calc_transaction_price(flight, hard_constraints):
         extra_items.append({"name": "平台服务费", "amount": 80, "note": "小代理可能收取"})
 
     try:
-        stops = int(flight.get("stops") or 0)
-    except (TypeError, ValueError):
+        raw_stops = flight.get("stops")
+        stops = 0 if isinstance(raw_stops, bool) else int(raw_stops or 0)
+    except (TypeError, ValueError, OverflowError):
         stops = 0
     if stops > 0:
         airlines = _unique_airlines(flight)
