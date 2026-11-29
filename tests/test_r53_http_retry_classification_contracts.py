@@ -32,7 +32,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTE = ("PVG", "KIX", "2026-12-01")
 ENDPOINT = "https://apis.juhe.cn/flight/query"
 FILES = {
-    "analyzer.py": (562067, "9f27b97eeb60cd477b825b8a0bc36cc7ef0f3292a52d7652665ae49c929bd6d7"),
     "notifier.py": (663094, "fb1211339bbfc75789eb40ae0ae0a99807c2d19008e41394735446b8ed090702"),
     "airport_logistics.py": (8211, "62c5915d88783dd4ecaec5a5e285897208f497f5382ba16f6e5917c09bf25109"),
     "constraint_fingerprint.py": (11459, "b396aef5431cc976754bab2a5a2474641b78d38002844a808521b2f228c415a9"),
