@@ -16,8 +16,9 @@ from log_utils import safe_log
 
 
 JsonValue = TypeVar("JsonValue")
-ATOMIC_REPLACE_RETRIES = 2
+ATOMIC_REPLACE_RETRIES = 12
 ATOMIC_REPLACE_RETRY_DELAY_SECONDS = 0.05
+ATOMIC_REPLACE_MAX_DELAY_SECONDS = 0.25
 
 
 class JsonStoreReadError(RuntimeError):
@@ -184,6 +185,20 @@ def read_json(path: str | Path):
         ) from exc
 
 
+def _replace_with_retry(source: Path, destination: Path) -> None:
+    retries = max(0, int(ATOMIC_REPLACE_RETRIES))
+    base_delay = max(0.0, float(ATOMIC_REPLACE_RETRY_DELAY_SECONDS))
+    max_delay = max(0.0, float(ATOMIC_REPLACE_MAX_DELAY_SECONDS))
+    for attempt in range(retries + 1):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt >= retries:
+                raise
+            time.sleep(min(base_delay * (attempt + 1), max_delay))
+
+
 def _write_json_atomic(path: Path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
@@ -192,14 +207,7 @@ def _write_json_atomic(path: Path, payload) -> None:
             json.dump(payload, stream, ensure_ascii=False, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
-        for attempt in range(ATOMIC_REPLACE_RETRIES + 1):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:
-                if attempt >= ATOMIC_REPLACE_RETRIES:
-                    raise
-                time.sleep(ATOMIC_REPLACE_RETRY_DELAY_SECONDS * (attempt + 1))
+        _replace_with_retry(temporary, path)
     finally:
         try:
             temporary.unlink(missing_ok=True)
@@ -222,14 +230,7 @@ def write_text_atomic(path: str | Path, text: str) -> None:
             stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
-        for attempt in range(ATOMIC_REPLACE_RETRIES + 1):
-            try:
-                os.replace(temporary, target)
-                break
-            except PermissionError:
-                if attempt >= ATOMIC_REPLACE_RETRIES:
-                    raise
-                time.sleep(ATOMIC_REPLACE_RETRY_DELAY_SECONDS * (attempt + 1))
+        _replace_with_retry(temporary, target)
     finally:
         try:
             temporary.unlink(missing_ok=True)
