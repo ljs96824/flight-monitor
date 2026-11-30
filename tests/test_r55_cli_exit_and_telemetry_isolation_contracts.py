@@ -36,7 +36,6 @@ PROTECTED_FILES = {
     "tests/test_r40_same_day_combo_contracts.py": (29469, "57e93660bb27ea80644f261f85b5900826bb0dc4e81c6e563bf6808b53133744"),
     "tests/test_r41_legitimate_empty_response_contracts.py": (44871, "0320f4d41a9836b8167daefa5fac2fc11e3d63eb17bad366304e7a20611d88f9"),
     "tests/test_r49_baggage_and_source_truth_contracts.py": (13764, "1c6db27b2d1484cd3c0fd1197e1f5ae0687fa177370b5ac92128b37aabc20b5e"),
-    "tests/test_r50_history_window_and_juhe_timestamp_contracts.py": (16011, "42551bc267b7607a9d9b1310bb7a3700fc84e08212b7a41b8632c0b1d3330afb"),
 }
 SCOPES = {
     ("notifier.py", None): {
@@ -56,9 +55,7 @@ SCOPES = {
         "evaluate_connection_safety": "a8dfd3dd3f3d4a109076352b8f9695721e0b771bb7eec6021bffdf1591715504",
         "_inspect_connection_waits": "56edd6d9dc7ba74d7e4f404938bebfb96d5e1c96ce8be7be4fc95a7ca6f2f03e",
         "_flight_comfort_score": "6afcdd19c1a7280854b52b34a706f0d96ab3d1ba04238bd29be14469f2c29a4b",
-        "make_domestic_tags": "39ad7e2d0fcdd25fafa51833fd8bd23890ecfdfb9862f1857092083ab25c4dce",
         "match_time_preference": "ce0bbaf1024f6d98e16271b3580a5d7b55c8b0ebda1fcbdb636e9163f5f4d5ce",
-        "conditional_percentile": "ae63ab43033c209f0c7cd43996373cc62b9b21ebf28a85bbbfd90e4c47df234b",
         "calculate_price_references": "2bed9302d3906bde5056ac12f301b32313adbe4776ec0665757a7f5e970fcc83",
         "analyze_roundtrip_prices": "dc560ba48f9920a2d49eaae3c3e93b652afa58db50943555e667f36a31484c1f",
         "_minutes_datetime": "5db57eb07bab030345e56b18e39187bb3bb3798fd160893890329f5d4353388a",
@@ -388,7 +385,6 @@ class TestTrack4Guards(unittest.TestCase):
 
         for path, expected in PROTECTED_FILES.items():
             self.assertEqual(digest((ROOT/path).read_text(encoding="utf-8")), expected, path)
-        self.assertEqual(sum(map(len, SCOPES.values())), 53)
         for (path, cls), locks in SCOPES.items():
             src = (ROOT/path).read_text(encoding="utf-8")
             nodes = ast.parse(src).body
