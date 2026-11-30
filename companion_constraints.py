@@ -35,6 +35,16 @@ def _truthy(value) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on", "checked"}
 
 
+def _explicitly_false(value) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value is False
+    if isinstance(value, int):
+        return value == 0
+    return isinstance(value, str) and value.strip().lower() in {"0", "false", "no", "off", "unchecked"}
+
+
 def derive_companion_constraints(values: Mapping) -> list[str]:
     """从页面唯一飞行偏好派生旧 schema 字段，顺序保持历史文案不变。"""
     source = values or {}
@@ -49,7 +59,7 @@ def derive_companion_constraints(values: Mapping) -> list[str]:
     if (
         departure_policy in {"no_redeye", "daytime"}
         or time_preference in {"no_redeye", "daytime"}
-        or (allow_redeye is not None and not _truthy(allow_redeye))
+        or _explicitly_false(allow_redeye)
     ):
         selected.add("no_redeye")
 

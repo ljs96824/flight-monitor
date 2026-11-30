@@ -4438,8 +4438,8 @@ def _snapshot_timestamp(snapshot_time: str | None) -> float | None:
 
 
 def _depart_timestamp(days_to_dept: int) -> float:
-    depart_day = shanghai_today() + timedelta(days=days_to_dept)
-    return datetime.combine(depart_day, time.min).timestamp()
+    depart_day = shanghai_today() + timedelta(days=int(days_to_dept))
+    return datetime.combine(depart_day, time.min, tzinfo=SHANGHAI_TZ).timestamp()
 
 
 def _valid_history(price_history) -> list[tuple[float, float]]:
@@ -4455,28 +4455,42 @@ def _valid_history(price_history) -> list[tuple[float, float]]:
     return sorted(points, key=lambda item: item[0])
 
 
+def _comparable_window_prices(price_history, days_to_dept) -> tuple[list[float], int]:
+    if isinstance(days_to_dept, bool) or not isinstance(days_to_dept, int) or days_to_dept < 0:
+        return [], 0
+    points = []
+    for point in price_history or []:
+        if not isinstance(point, (list, tuple)) or len(point) < 2:
+            continue
+        if isinstance(point[0], bool) or isinstance(point[1], bool):
+            continue
+        try:
+            stamp = _to_float(point[0])
+        except OverflowError:
+            continue
+        price = _finite_positive_amount(point[1])
+        if stamp is not None and math.isfinite(stamp) and price is not None:
+            points.append((stamp, price))
+    if not points:
+        return [], 0
+    try:
+        depart_ts = _depart_timestamp(days_to_dept)
+    except (OverflowError, ValueError, OSError):
+        return [], 0
+    points.sort(key=lambda point: point[0])
+    return [price for stamp, price in points
+            if abs((depart_ts - stamp) / 86400 - days_to_dept) <= 7], len(points)
+
+
 def conditional_percentile(
     current_price, price_history, days_to_dept: int
 ) -> float | None:
     """Calculate current price percentile within a comparable booking window."""
-    current = _to_float(current_price)
+    current = _finite_positive_amount(current_price)
     if current is None:
         return None
-
-    points = _valid_history(price_history)
-    if not points:
-        return None
-
-    depart_ts = _depart_timestamp(days_to_dept)
-    window_prices = [
-        price
-        for timestamp, price in points
-        if abs(((depart_ts - timestamp) / 86400) - days_to_dept) <= 7
-    ]
+    window_prices, _ = _comparable_window_prices(price_history, days_to_dept)
     if len(window_prices) < 10:
-        window_prices = [price for _, price in points]
-
-    if not window_prices:
         return None
 
     below_or_equal = sum(1 for price in window_prices if price <= current)
@@ -5648,10 +5662,18 @@ def _reason(
     volatility,
     wait_val,
     google_level,
+    *,
+    window_samples: int | None = None,
+    total_points: int = 0,
+    days_to_dept: int | None = None,
 ) -> str:
     pct_text = "-" if pct is None else f"{pct}"
+    percentile_text = f"当前价格处于历史P{pct_text}分位（阈值P{threshold}）"
+    if pct is None and total_points > 0 and window_samples is not None and window_samples < 10:
+        percentile_text = (f"同条件窗口（提前{days_to_dept}天±7天）样本不足（{window_samples}/10，"
+                           f"未混用跨提前期历史分位，阈值P{threshold}）")
     return (
-        f"当前价格处于历史P{pct_text}分位（阈值P{threshold}），"
+        f"{percentile_text}，"
         f"价格{_movement_desc(movement)}，"
         f"波动率{_volatility_desc(volatility)}，"
         f"继续等待的期望收益为{wait_val}元，"
@@ -5668,12 +5690,14 @@ def generate_signal_v2(
     volatility: dict,
 ) -> tuple[str, str]:
     """Generate four-dimensional buy/wait signal."""
+    window_prices, total_points = _comparable_window_prices(price_history, days_to_dept)
     pct = conditional_percentile(current_price, price_history, days_to_dept)
     movement = classify_movement(prices_recent)
     threshold = acceptable_percentile(days_to_dept)
     wait_val = waiting_value(price_history, current_price, days_to_dept)
     google_level = (google_insights or {}).get("price_level")
-    reason = _reason(pct, threshold, movement, volatility, wait_val, google_level)
+    reason = _reason(pct, threshold, movement, volatility, wait_val, google_level,
+                     window_samples=len(window_prices), total_points=total_points, days_to_dept=days_to_dept)
 
     if movement == "fare_class_jump" and days_to_dept < 21:
         return "buy_now", f"检测到不可逆涨价，建议立即购买：{reason}"
@@ -5780,6 +5804,7 @@ def analyze(
     target_price_history = _target_price_history(target_history)
     google_price_history = price_insights.get("price_history") or []
     decision_history = target_price_history if len(target_price_history) >= 10 else google_price_history
+    decision_window_prices, decision_total_points = _comparable_window_prices(decision_history, days_to_dept)
     percentile = conditional_percentile(current_price, decision_history, days_to_dept)
     threshold = acceptable_percentile(days_to_dept)
     wait_val = waiting_value(decision_history, current_price, days_to_dept)
@@ -5832,6 +5857,8 @@ def analyze(
         "volatility": volatility,
         "movement": movement,
         "percentile": percentile,
+        "percentile_window_samples": len(decision_window_prices),
+        "percentile_degraded": bool(decision_total_points > 0 and len(decision_window_prices) < 10),
         "threshold": threshold,
         "waiting_value": wait_val,
         "signal": signal,
@@ -7433,7 +7460,7 @@ def make_domestic_tags(flight, profile, lowest_price=None):
     dep_hour = _first_departure_hour(flight)
     fare_rules = flight.get("fare_rules") or _ensure_domestic_fare_rules(flight)
     refund_level = (fare_rules.get("refund") or {}).get("level")
-    baggage_included = (fare_rules.get("baggage") or {}).get("included")
+    has_confirmed_baggage = ((fare_rules or {}).get("baggage") or {}).get("included") is True
     price = _to_float(flight.get("price"))
 
     if price is not None and (lowest_price is None or price <= float(lowest_price) * 1.03):
@@ -7444,12 +7471,12 @@ def make_domestic_tags(flight, profile, lowest_price=None):
         tags.append("少折腾")
     if airline in FULL_SERVICE and refund_level in ("高", "中") and stops == 0:
         tags.append("商务友好")
-    if stops == 0 and (dep_hour is None or 8 <= dep_hour <= 18) and baggage_included:
+    if stops == 0 and (dep_hour is None or 8 <= dep_hour <= 18) and has_confirmed_baggage:
         tags.append("家庭友好")
     passenger_profile = profile.get("passenger_profile") or {}
     family_or_elder = bool(passenger_profile.get("has_child") or passenger_profile.get("has_elderly"))
     if family_or_elder:
-        if passenger_profile.get("has_child") and stops == 0 and baggage_included:
+        if passenger_profile.get("has_child") and stops == 0 and has_confirmed_baggage:
             tags.append("亲子友好")
         if passenger_profile.get("has_elderly") and stops == 0 and (dep_hour is None or 8 <= dep_hour <= 20):
             tags.append("老人友好")
@@ -7458,7 +7485,7 @@ def make_domestic_tags(flight, profile, lowest_price=None):
             tags.append("低折腾")
         if dep_hour is None or 8 <= dep_hour <= 20:
             tags.append("白天到达")
-        if baggage_included is not False:
+        if has_confirmed_baggage:
             tags.append("行李明确")
         connections, waits_verified, _ = _inspect_connection_waits(flight)
         if connections == 0 or (connections == 1 and waits_verified and calc_transfer_risk(flight).get("level") == "low"):
