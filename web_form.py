@@ -16,7 +16,7 @@ import re
 from collections.abc import Mapping
 import threading
 import traceback
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import html
 from pathlib import Path
 
@@ -45,6 +45,7 @@ from companion_constraints import derive_companion_constraints
 from constraint_summary import build_constraint_summary, format_constraint_summary
 from form_pages import FORM_PAGE_TEMPLATE, ROUTE_TYPE_LABELS, build_form_page_context
 from form_structure import (
+    _resolve_form_origin,
     build_default_chips,
     derive_time_concept_fields,
     subscription_to_form_values,
@@ -1158,17 +1159,25 @@ DETAIL_TEMPLATE = """
 """
 
 
+QUICK_UPDATE_ALLOWED_VALUES = {
+    "time_preference": frozenset({"any", "unlimited", "daytime", "no_redeye"}),
+    "airline_policy": frozenset({"any", "prefer_full_service", "exclude_airlines"}),
+    "accept_self_transfer": frozenset({"true", "false"}),
+    "refund_flexibility": frozenset({"not_needed", "preferred", "required", "unknown"}),
+}
+
+
+def _is_valid_quick_update(field: str, value: str) -> bool:
+    return (isinstance(field, str) and isinstance(value, str)
+            and value in QUICK_UPDATE_ALLOWED_VALUES.get(field, ()))
+
+
 def update_subscription_preference(
     subscription_id_value: str,
     field: str,
     value: str,
 ) -> bool:
-    if field not in {
-        "time_preference",
-        "airline_policy",
-        "accept_self_transfer",
-        "refund_flexibility",
-    }:
+    if not _is_valid_quick_update(field, value):
         return False
     repository = _subscription_repository()
 
@@ -1504,9 +1513,21 @@ def parse_bool(value: str) -> bool:
 
 def parse_int(value: str | None, default: int = 0) -> int:
     try:
-        return int(value) if value not in (None, "") else default
-    except (TypeError, ValueError):
+        parsed = int(value) if value not in (None, "") else default
+    except (TypeError, ValueError, OverflowError):
+        return max(0, default)
+    return max(0, parsed)
+
+
+def parse_strict_non_negative_int(value, default=0, *, minimum=0, label="人数") -> int:
+    if value is None:
         return default
+    text = str(value).strip()
+    if not text:
+        return default
+    if isinstance(value, bool) or not re.fullmatch(r"[+-]?\d+", text) or int(text) < minimum:
+        raise ValueError(f"{label}必须是大于等于{minimum}的整数")
+    return int(text)
 
 
 def normalize_price_scope(value: str | None) -> str:
@@ -1526,8 +1547,8 @@ def parse_float(value: str | None, default: float = 0.0) -> float:
 def parse_count_alias(form, *names: str) -> int:
     for name in names:
         value = form.get(name)
-        if value not in (None, ""):
-            return parse_int(value, 0)
+        if value not in (None, "") and str(value).strip():
+            return parse_strict_non_negative_int(value, label="乘客人数")
     return 0
 
 
@@ -1572,6 +1593,8 @@ def parse_price_tolerance(form) -> int:
 def parse_short_transfer_limit(value: str | None) -> tuple[int | None, int | None]:
     if value == "extra_6":
         return 6, None
+    if value == "total_12":
+        return None, 12
     if value == "total_18":
         return None, 18
     if value == "total_24":
@@ -1631,11 +1654,40 @@ def time_windows_from_slots(slots: list[str]) -> list[list[str]]:
     return windows
 
 
+def _parse_clock_bound(value: str, *, allow_end_24: bool = False) -> tuple[int, str]:
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})", value)
+    if match:
+        hour, minute = map(int, match.groups())
+        if allow_end_24 and hour == 24 and minute == 0:
+            return 1440, "24:00"
+        if hour <= 23 and minute <= 59:
+            return hour * 60 + minute, f"{hour:02d}:{minute:02d}"
+    raise ValueError(f"无效的时间：{value}")
+
+
+def _normalize_custom_window_pair(start_raw: str, end_raw: str) -> list[str]:
+    start, start_text = _parse_clock_bound(start_raw)
+    end, end_text = _parse_clock_bound(end_raw, allow_end_24=True)
+    if start > end:
+        raise ValueError("时间窗终点不能早于起点")
+    return [start_text, end_text]
+
+
+def _parse_iso_calendar_date(value: str | None, label: str) -> str:
+    text = (value or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        raise ValueError(f"{label}必须为 YYYY-MM-DD 格式")
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError as exc:
+        raise ValueError(f"{label}不是有效的日历日期") from exc
+
+
 def precise_window(form, start_name: str, end_name: str) -> list[list[str]] | None:
     start = (form.get(start_name) or "").strip()
     end = (form.get(end_name) or "").strip()
     if start and end:
-        return [[start, end]]
+        return [_normalize_custom_window_pair(start, end)]
     return None
 
 
@@ -1668,9 +1720,14 @@ def red_eye_allowed_from_windows(mode: str, windows: list[list[str]]) -> bool:
 
 
 def early_morning_allowed_from_windows(mode: str, windows: list[list[str]]) -> bool:
-    if mode in {"unlimited", "daytime", "no_redeye"}:
+    if mode != "custom":
         return True
-    return any((window[0] <= "08:00" < window[1]) or window[0] == "06:00" for window in windows)
+    for start, end in windows:
+        start_min, _ = _parse_clock_bound(start)
+        end_min, _ = _parse_clock_bound(end, allow_end_24=True)
+        if start_min <= 480 < end_min or start_min == 360:
+            return True
+    return False
 
 
 def first_push_text() -> str:
@@ -1684,9 +1741,7 @@ def build_subscription(form) -> dict:
     if same_day_round_trip:
         round_trip = True
     monitor_mode = form.get("monitor_mode", "quick")
-    origin_manual = form.get("origin_manual", "").strip()
-    origin_select = form.get("origin_select", "").strip()
-    origin_input = origin_manual or ("" if origin_select == "OTHER" else origin_select)
+    origin_input = _resolve_form_origin(form)
     origin_info = resolve_location(origin_input)
     destination_info = resolve_location(normalize_destination(form.get("destination", "")))
     if origin_info.get("type") == "unknown":
@@ -1800,29 +1855,34 @@ def build_subscription(form) -> dict:
     return_arrival_slots = time_slots_from_preference(
         form, "return_arrival_slots", DEFAULT_ARRIVAL_SLOTS
     )
-    departure_time_windows = time_windows_from_preference(
-        form, "departure_slots", DEFAULT_DEPARTURE_SLOTS, "departure_time_start", "departure_time_end"
-    )
-    arrival_time_windows = time_windows_from_preference(
-        form, "arrival_slots", DEFAULT_ARRIVAL_SLOTS, "arrival_time_start", "arrival_time_end"
-    )
-    outbound_departure_time_windows = time_windows_from_preference(
-        form, "outbound_departure_slots", DEFAULT_DEPARTURE_SLOTS, "departure_time_start", "departure_time_end"
-    )
-    outbound_arrival_time_windows = time_windows_from_preference(
-        form, "outbound_arrival_slots", DEFAULT_ARRIVAL_SLOTS, "arrival_time_start", "arrival_time_end"
-    )
-    return_departure_time_windows = time_windows_from_preference(
-        form, "return_departure_slots", DEFAULT_DEPARTURE_SLOTS, "departure_time_start", "departure_time_end"
-    )
-    return_arrival_time_windows = time_windows_from_preference(
-        form, "return_arrival_slots", DEFAULT_ARRIVAL_SLOTS, "arrival_time_start", "arrival_time_end"
-    )
     ux2_time_fields = None
     departure_time_policy = form.get("departure_time_policy", "no_redeye")
     arrival_time_policy = form.get("arrival_time_policy", "any")
-    if parse_bool(form.get("ux2_concept_form", "false")):
+    if monitor_mode != "precise":
+        time_mode = "no_redeye"
+        departure_slots = list(DEFAULT_DEPARTURE_SLOTS)
+        arrival_slots = list(DEFAULT_ARRIVAL_SLOTS)
+        outbound_departure_slots = list(DEFAULT_DEPARTURE_SLOTS)
+        outbound_arrival_slots = list(DEFAULT_ARRIVAL_SLOTS)
+        return_departure_slots = list(DEFAULT_DEPARTURE_SLOTS)
+        return_arrival_slots = list(DEFAULT_ARRIVAL_SLOTS)
+        departure_time_windows = [["06:00", "23:00"]]
+        arrival_time_windows = [["06:00", "23:00"]]
+        outbound_departure_time_windows = [["06:00", "23:00"]]
+        outbound_arrival_time_windows = [["06:00", "23:00"]]
+        return_departure_time_windows = [["06:00", "23:00"]]
+        return_arrival_time_windows = [["06:00", "23:00"]]
+    elif parse_bool(form.get("ux2_concept_form", "false")):
+        pairs = ["shared_departure_window", "shared_arrival_window", "departure_time", "arrival_time"]
+        if round_trip:
+            pairs.extend(("outbound_departure_window", "outbound_arrival_window",
+                          "return_departure_window", "return_arrival_window"))
+        for pair in pairs:
+            precise_window(form, pair + "_start", pair + "_end")
         ux2_time_fields = derive_time_concept_fields(form, round_trip=round_trip)
+        for key, windows in ux2_time_fields.items():
+            if key.endswith("_time_windows"):
+                ux2_time_fields[key] = [_normalize_custom_window_pair(*pair) for pair in windows]
         time_mode = ux2_time_fields["time_preference"]
         departure_time_policy = ux2_time_fields["departure_time_policy"]
         arrival_time_policy = ux2_time_fields["arrival_time_policy"]
@@ -1847,6 +1907,25 @@ def build_subscription(form) -> dict:
         outbound_arrival_time_windows = ux2_time_fields["outbound_arrival_time_windows"]
         return_departure_time_windows = ux2_time_fields["return_departure_time_windows"]
         return_arrival_time_windows = ux2_time_fields["return_arrival_time_windows"]
+    else:
+        departure_time_windows = time_windows_from_preference(
+            form, "departure_slots", DEFAULT_DEPARTURE_SLOTS, "departure_time_start", "departure_time_end"
+        )
+        arrival_time_windows = time_windows_from_preference(
+            form, "arrival_slots", DEFAULT_ARRIVAL_SLOTS, "arrival_time_start", "arrival_time_end"
+        )
+        outbound_departure_time_windows = time_windows_from_preference(
+            form, "outbound_departure_slots", DEFAULT_DEPARTURE_SLOTS, "departure_time_start", "departure_time_end"
+        )
+        outbound_arrival_time_windows = time_windows_from_preference(
+            form, "outbound_arrival_slots", DEFAULT_ARRIVAL_SLOTS, "arrival_time_start", "arrival_time_end"
+        )
+        return_departure_time_windows = time_windows_from_preference(
+            form, "return_departure_slots", DEFAULT_DEPARTURE_SLOTS, "departure_time_start", "departure_time_end"
+        )
+        return_arrival_time_windows = time_windows_from_preference(
+            form, "return_arrival_slots", DEFAULT_ARRIVAL_SLOTS, "arrival_time_start", "arrival_time_end"
+        )
     all_time_windows = (
         departure_time_windows
         + arrival_time_windows
@@ -1855,28 +1934,6 @@ def build_subscription(form) -> dict:
         + return_departure_time_windows
         + return_arrival_time_windows
     )
-    if monitor_mode != "precise":
-        time_mode = "no_redeye"
-        departure_slots = list(DEFAULT_DEPARTURE_SLOTS)
-        arrival_slots = list(DEFAULT_ARRIVAL_SLOTS)
-        outbound_departure_slots = list(DEFAULT_DEPARTURE_SLOTS)
-        outbound_arrival_slots = list(DEFAULT_ARRIVAL_SLOTS)
-        return_departure_slots = list(DEFAULT_DEPARTURE_SLOTS)
-        return_arrival_slots = list(DEFAULT_ARRIVAL_SLOTS)
-        departure_time_windows = [["06:00", "23:00"]]
-        arrival_time_windows = [["06:00", "23:00"]]
-        outbound_departure_time_windows = [["06:00", "23:00"]]
-        outbound_arrival_time_windows = [["06:00", "23:00"]]
-        return_departure_time_windows = [["06:00", "23:00"]]
-        return_arrival_time_windows = [["06:00", "23:00"]]
-        all_time_windows = (
-            departure_time_windows
-            + arrival_time_windows
-            + outbound_departure_time_windows
-            + outbound_arrival_time_windows
-            + return_departure_time_windows
-            + return_arrival_time_windows
-        )
     time_constraints = {
         "departure_slots": departure_slots,
         "arrival_slots": arrival_slots,
@@ -1951,9 +2008,16 @@ def build_subscription(form) -> dict:
         "elderly": parse_count_alias(form, "elderly_count", "passenger_elderly"),
         "infant": parse_count_alias(form, "infant_count", "passenger_infant"),
     }
-    quick_passenger_count = max(1, parse_int(form.get("passenger_count"), 1))
+    quick_passenger_count = parse_strict_non_negative_int(
+        form.get("passenger_count"), 1, minimum=1, label="出行人数"
+    )
     if monitor_mode == "precise":
         if not any(precise_passengers.values()):
+            if any(form.get(k) is not None and str(form.get(k)).strip() for k in (
+                "adult_count", "passenger_adult", "child_count", "passenger_child",
+                "elderly_count", "passenger_elderly", "infant_count", "passenger_infant",
+            )):
+                raise ValueError("乘客总人数必须至少为1")
             precise_passengers["adult"] = quick_passenger_count
         passenger_count = sum(precise_passengers.values())
         travel_scenarios = form.getlist("travel_scenario")
@@ -2111,14 +2175,23 @@ def build_subscription(form) -> dict:
         round_trip = True
         business_start = meeting_start or business_start
         business_end = meeting_end or business_end
-    team_passenger_count = parse_int(form.get("team_passenger_count"), 0)
-    if team_passenger_count > 0:
+    depart_date_value = _parse_iso_calendar_date(form.get("depart_date"), "出发日期")
+    return_date_value = None
+    if same_day_round_trip:
+        return_date_value = depart_date_value
+    elif round_trip:
+        return_date_value = _parse_iso_calendar_date(form.get("return_date"), "返程日期")
+        if return_date_value < depart_date_value:
+            raise ValueError("返程日期不能早于出发日期")
+    raw_team_passenger_count = parse_strict_non_negative_int(form.get("team_passenger_count"), label="团队人数")
+    team_passenger_count = raw_team_passenger_count if business_context else 0
+    if business_context and team_passenger_count > 0:
         passenger_count = team_passenger_count
     cabin_arrangement = form.get("cabin_arrangement", "economy_all").strip() or "economy_all"
     cabin_policy = form.get("cabin_policy", "economy_only").strip() or "economy_only"
     user_level = form.get("user_level", "staff").strip() or "staff"
-    business_seats = parse_int(form.get("business_seats"), 0)
-    economy_seats = parse_int(form.get("economy_seats"), 0)
+    business_seats = parse_strict_non_negative_int(form.get("business_seats"), label="商务舱座位数")
+    economy_seats = parse_strict_non_negative_int(form.get("economy_seats"), label="经济舱座位数")
     cabin_allocation = {}
     explicit_cabin_allocation = False
     if cabin_arrangement == "business_all" and passenger_count:
@@ -2173,6 +2246,14 @@ def build_subscription(form) -> dict:
         same_flight_required = False
         reimburse_per_person = 0
     use_hourly_time = monitor_mode == "precise" and time_mode == "custom"
+    hourly = {}
+    for direction in ("departure", "arrival"):
+        start = form.get(direction + "_time_start", "") if use_hourly_time else ""
+        end = form.get(direction + "_time_end", "") if use_hourly_time else ""
+        if start and end:
+            start, end = _normalize_custom_window_pair(start.strip(), end.strip())
+        hourly[direction + "_start"] = start
+        hourly[direction + "_end"] = end
     notification_goals = normalize_notification_goals(
         {
             "primary": primary_goal,
@@ -2201,12 +2282,8 @@ def build_subscription(form) -> dict:
             "destination_airports_active": destination_airports_active,
             "route_type": route_type,
             "trip_type": "round_trip" if round_trip else "one_way",
-            "departure_date": form.get("depart_date", "").strip(),
-            "return_date": (
-                form.get("depart_date", "").strip()
-                if same_day_round_trip
-                else form.get("return_date", "").strip() if round_trip else None
-            ),
+            "departure_date": depart_date_value,
+            "return_date": return_date_value,
             "passenger_count": passenger_count,
         },
         "constraints": {
@@ -2286,12 +2363,7 @@ def build_subscription(form) -> dict:
                 "outbound_arrival": outbound_arrival_time_windows,
                 "return_departure": return_departure_time_windows,
                 "return_arrival": return_arrival_time_windows,
-                "hourly": {
-                    "departure_start": form.get("departure_time_start", "") if use_hourly_time else "",
-                    "departure_end": form.get("departure_time_end", "") if use_hourly_time else "",
-                    "arrival_start": form.get("arrival_time_start", "") if use_hourly_time else "",
-                    "arrival_end": form.get("arrival_time_end", "") if use_hourly_time else "",
-                },
+                "hourly": hourly,
             },
             "transfer": {
                 "max_total_duration": max_total_duration_hours,
@@ -2322,12 +2394,8 @@ def build_subscription(form) -> dict:
         "route_type": route_type,
         "excluded_airports": excluded_airports,
         "monitor_mode": monitor_mode,
-        "depart_date": form.get("depart_date", "").strip(),
-        "return_date": (
-            form.get("depart_date", "").strip()
-            if same_day_round_trip
-            else form.get("return_date", "").strip() if round_trip else None
-        ),
+        "depart_date": depart_date_value,
+        "return_date": return_date_value,
         "round_trip": round_trip,
         "lcc_policy": lcc_policy,
         "same_day_round_trip": same_day_round_trip,
@@ -3028,6 +3096,8 @@ def delete_subscription(subscription_id: str):
 def quick_update_subscription(subscription_id: str):
     field = request.form.get("field", "")
     value = request.form.get("value", "")
+    if not _is_valid_quick_update(field, value):
+        abort(400)
     ok = update_subscription_preference(subscription_id, field, value)
     print(
         "[表单] 快捷更新偏好: "
