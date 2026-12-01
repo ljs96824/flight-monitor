@@ -633,12 +633,19 @@ def derive_monitor_mode(
     return "precise" if advanced_opened else "quick"
 
 
+_PRESET_ORIGIN_CITIES = frozenset({"上海", "北京", "广州", "深圳", "成都", "杭州", "南京"})
+
+
+def _resolve_form_origin(values) -> str:
+    selected = _first(values, "origin_select").strip()
+    manual = _first(values, "origin_manual").strip()
+    if _first(values, "form_page") == "quick":
+        return "" if selected == "OTHER" else selected or manual
+    return selected if selected and selected != "OTHER" else manual
+
+
 def _route_summary(values) -> str:
-    origin = (
-        _first(values, "origin_manual")
-        or _first(values, "origin_select")
-        or "未选出发地"
-    )
+    origin = _resolve_form_origin(values) or "未选出发地"
     destination = _first(values, "destination") or "未选目的地"
     return f"{origin} → {destination}"
 
@@ -979,6 +986,8 @@ def _window_bounds(windows) -> tuple[str, str]:
 
 
 def _short_transfer_value(max_extra, max_total) -> str:
+    if max_total == 12:
+        return "total_12"
     if max_total == 18:
         return "total_18"
     if max_total == 24:
@@ -1010,13 +1019,14 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
 
     origin = str(_first_defined(data.get("origin"), basic.get("origin"), default="") or "")
     origin_type = str(data.get("origin_type") or "")
+    preset_origin = origin_type == "city" and origin in _PRESET_ORIGIN_CITIES
     values.update(
         {
             "subscription_index": data.get("_index"),
             "type": data.get("type") or "flight",
             "origin": origin,
-            "origin_select": origin if origin_type == "city" else "OTHER",
-            "origin_manual": "" if origin_type == "city" else origin,
+            "origin_select": origin if preset_origin else "OTHER",
+            "origin_manual": "" if preset_origin else origin,
             "origin_airports_active": ",".join(
                 data.get("origin_airports_active")
                 or basic.get("origin_airports_active")

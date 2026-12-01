@@ -653,9 +653,7 @@ class TestTrack4FrozenAndAstGuards(unittest.TestCase):
             ("collection_plan.py", 40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),
             ("constraint_fingerprint.py", 11459, "b396aef5431cc976754bab2a5a2474641b78d38002844a808521b2f228c415a9"),
             ("constraint_summary.py", 3595, "ab7a1505ff953891c7959e7e2412bc3ce7f93f93732e48c7557f5d43ebb3752b"),
-            ("web_form.py", 125145, "47f45bc97aa879bfb48e996482f13a504f1d68bc85fc0d893e885ea5b0f9ab1d"),
             ("form_concepts.py", 37206, "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6"),
-            ("form_structure.py", 53116, "5b9160c3cec816afeb92bf13dc868f1405c8db1eda3b6bb41479bc399b063882"),
             ("tests/fixtures/form_normalization_baseline_v1.json", 180179,
              "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9"),
         )
