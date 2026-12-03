@@ -27,9 +27,17 @@ EXECUTION_STATUSES = frozenset(
 SAMPLE_ROLES = frozenset(
     {"trajectory_anchor", "cross_sectional_probe", "user_monitor", "legacy"}
 )
-REUSE_KINDS = frozenset({"in_round_cache", "persistent_cache", "panel"})
+REUSE_KINDS = frozenset({"in_round_cache", "persistent_cache", "panel", "internal_source_cache"})
 
-SCHEMA = """
+COLLECTION_CELLS_COLUMNS = (
+    "id", "round_id", "request_fingerprint", "planned_at_utc", "started_at_utc",
+    "finished_at_utc", "observed_day_shanghai", "cohort_id", "sample_role",
+    "route_type", "origin_airport", "dest_airport", "depart_date", "cabin_class",
+    "source", "execution_status", "reuse_kind", "skip_reason_code", "error_type",
+    "error_code", "raw_result_count", "valid_result_count", "written_count",
+    "cache_status", "quota_status", "method_version",
+)
+_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS collection_cells (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   round_id TEXT NOT NULL,
@@ -50,7 +58,7 @@ CREATE TABLE IF NOT EXISTS collection_cells (
   execution_status TEXT NOT NULL
     CHECK(execution_status IN ('planned','running','success','empty','failed','skipped','reused','interrupted')),
   reuse_kind TEXT
-    CHECK(reuse_kind IS NULL OR reuse_kind IN ('in_round_cache','persistent_cache','panel')),
+    CHECK(reuse_kind IS NULL OR reuse_kind IN ('in_round_cache','persistent_cache','panel','internal_source_cache')),
   skip_reason_code TEXT,
   error_type TEXT,
   error_code TEXT,
@@ -62,12 +70,15 @@ CREATE TABLE IF NOT EXISTS collection_cells (
   method_version TEXT NOT NULL,
   UNIQUE(round_id, request_fingerprint)
 );
+"""
+_INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS idx_collection_cells_daily
 ON collection_cells (
   origin_airport, dest_airport, depart_date,
   observed_day_shanghai, cabin_class, source
 );
 """
+SCHEMA = _TABLE_SQL + _INDEX_SQL
 
 
 def _utc_now() -> str:
@@ -81,10 +92,105 @@ def request_fingerprint(request) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _schema_state(connection: sqlite3.Connection) -> str:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_schema WHERE type='table' AND name='collection_cells'"
+    ).fetchone()
+    if row is None:
+        return "absent"
+    columns = tuple(r[1] for r in connection.execute("PRAGMA table_info(collection_cells)"))
+    if columns != COLLECTION_CELLS_COLUMNS or any(
+        r[6] for r in connection.execute("PRAGMA table_xinfo(collection_cells)")
+    ):
+        raise RuntimeError("Unexpected collection_cells columns; refusing migration")
+    if "'internal_source_cache'" not in row[0].lower():
+        return "legacy"
+    index = connection.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='index' AND tbl_name='collection_cells' "
+        "AND name='idx_collection_cells_daily'"
+    ).fetchone()
+    return "ready" if index else "missing_index"
+
+
+def _rebuild_collection_cells(connection: sqlite3.Connection, fk_enabled: bool) -> None:
+    cols = ", ".join(COLLECTION_CELLS_COLUMNS)
+    select_rows = f"SELECT {cols} FROM collection_cells ORDER BY id"
+    before = connection.execute(select_rows).fetchall()
+    objects = connection.execute(
+        "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name='collection_cells' "
+        "AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type,name"
+    ).fetchall()
+    seq = None
+    if connection.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sqlite_sequence'").fetchone():
+        seq = connection.execute("SELECT seq FROM sqlite_sequence WHERE name='collection_cells'").fetchone()
+    if connection.execute("SELECT 1 FROM sqlite_schema WHERE name='collection_cells__r64_new' COLLATE NOCASE").fetchone():
+        raise RuntimeError("Reserved collection_cells migration name already exists")
+
+    connection.execute(_TABLE_SQL.replace("IF NOT EXISTS collection_cells (", "collection_cells__r64_new (", 1))
+    connection.execute(f"INSERT INTO collection_cells__r64_new ({cols}) {select_rows}")
+    connection.execute("DROP TABLE collection_cells")
+    connection.execute("ALTER TABLE collection_cells__r64_new RENAME TO collection_cells")
+    if seq is not None:
+        current = connection.execute("SELECT seq FROM sqlite_sequence WHERE name='collection_cells'").fetchone()
+        if current is None:
+            connection.execute("INSERT INTO sqlite_sequence(name, seq) VALUES ('collection_cells', ?)", (seq[0],))
+        elif current[0] < seq[0]:
+            connection.execute("UPDATE sqlite_sequence SET seq=? WHERE name='collection_cells'", (seq[0],))
+    connection.execute(_INDEX_SQL)
+    for _, name, sql in objects:
+        if name != "idx_collection_cells_daily":
+            connection.execute(sql)
+
+    indexes = connection.execute("PRAGMA index_list(collection_cells)").fetchall()
+    names = {r[1] for r in indexes}
+    required = {"idx_collection_cells_daily"} | {name for kind, name, _ in objects if kind == "index"}
+    unique = any(r[2] and not r[4] and [x[0] for x in connection.execute(
+        "SELECT name FROM pragma_index_info(?) ORDER BY seqno", (r[1],)
+    )] == ["round_id", "request_fingerprint"] for r in indexes)
+    if not required.issubset(names) or not unique or connection.execute(select_rows).fetchall() != before:
+        raise RuntimeError("Collection ledger row or index verification failed")
+    if [r[0] for r in connection.execute("PRAGMA integrity_check(collection_cells)")] != ["ok"]:
+        raise RuntimeError("Collection ledger integrity check failed")
+    if fk_enabled and connection.execute("PRAGMA foreign_key_check(collection_cells)").fetchone():
+        raise RuntimeError("Collection ledger foreign key check failed")
+
+
+def _ensure_collection_cells_schema(connection: sqlite3.Connection) -> bool:
+    state = _schema_state(connection)
+    if state == "ready":
+        return False
+    fk_enabled = bool(connection.execute("PRAGMA foreign_keys").fetchone()[0])
+    disable_fk = state == "legacy" and fk_enabled
+    if disable_fk and connection.in_transaction:
+        raise RuntimeError("Cannot suspend foreign keys within an active migration transaction")
+    if disable_fk:
+        connection.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with connection:
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
+            # Another writer can finish the upgrade before this connection obtains the lock.
+            state = _schema_state(connection)
+            if state == "ready":
+                return False
+            if state == "legacy":
+                if fk_enabled and not disable_fk:
+                    raise RuntimeError("Collection ledger changed before migration")
+                _rebuild_collection_cells(connection, fk_enabled)
+            else:
+                if state == "absent":
+                    connection.execute(_TABLE_SQL)
+                connection.execute(_INDEX_SQL)
+        return True
+    finally:
+        if disable_fk and not connection.in_transaction:
+            connection.execute("PRAGMA foreign_keys=ON")
+
+
 def init_collection_ledger(db_path: str | Path) -> Path:
     path = init_observations_db(db_path)
     with managed_observation_connection(path) as connection:
-        connection.executescript(SCHEMA)
+        _ensure_collection_cells_schema(connection)
     return path
 
 
@@ -391,7 +497,8 @@ def derive_daily_cell_state(rows: list[dict], expected_sources: set[str]) -> str
     successful_sources = {
         str(row.get("source") or "").lower()
         for row in rows
-        if row.get("execution_status") in {"success", "empty", "reused"}
+        if row.get("execution_status") in {"success", "empty"}
+        or (row.get("execution_status") == "reused" and row.get("reuse_kind") != "internal_source_cache")
     }
     if valid_rows:
         return "valid" if expected.issubset(successful_sources) else "degraded"

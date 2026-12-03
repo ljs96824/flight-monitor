@@ -202,21 +202,21 @@ def _load_route_rows(
         has_collection_cells = connection.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='collection_cells'"
         ).fetchone()
-        role_rows = (
-            connection.execute(
-                """
+        role_rows = []
+        if has_collection_cells:
+            ledger_available = {r[1] for r in connection.execute("PRAGMA table_info(collection_cells)")}
+            reuse_kind = "reuse_kind" if "reuse_kind" in ledger_available else "NULL AS reuse_kind"
+            role_rows = connection.execute(
+                f"""
                 SELECT round_id, request_fingerprint, source, origin_airport,
                        dest_airport, depart_date, cabin_class,
                        observed_day_shanghai, sample_role, cohort_id,
                        execution_status, valid_result_count, skip_reason_code,
-                       error_type, error_code
+                       error_type, error_code, {reuse_kind}
                 FROM collection_cells
                 WHERE LOWER(cabin_class)='economy'
                 """
             ).fetchall()
-            if has_collection_cells
-            else []
-        )
 
     role_map = {}
     daily_outcome_map = {}
@@ -317,7 +317,7 @@ def fold_tcurve_daily_cells(rows: list[dict]) -> list[dict]:
         for outcome in row.get("collection_outcomes") or []:
             fingerprint = str(outcome.get("request_fingerprint") or "")
             if fingerprint:
-                cell["collection_outcomes"][fingerprint] = outcome
+                cell["collection_outcomes"][(outcome.get("round_id"), fingerprint)] = outcome
         cell["prices"].append(price)
         source = str(row.get("source") or "").strip().lower()
         if source:
