@@ -19,19 +19,22 @@ from collection_singleflight import (
     resolve_collection_lock_path,
 )
 from local_file_lock import file_lock
-from readonly_snapshot import sha256_file
+from readonly_snapshot import SQLITE_FILENAMES, sha256_file
 from runtime_backup import (
     MANIFEST_VERSION,
     PROJECT_ROOT,
+    SQLITE_SIDECAR_SUFFIXES,
     RuntimeStateValidationError,
     _archive_path_for,
     _classify,
+    _reject_forensic_links,
     _strict_json,
     _strict_jsonl,
     _strict_yaml,
     build_replay_reports,
     create_runtime_backup,
     inspect_sqlite,
+    validate_output_directory,
 )
 
 
@@ -150,6 +153,10 @@ def _load_private_manifest(root: Path) -> dict:
         payload = _strict_json(path)
     except RuntimeStateValidationError as exc:
         raise ManifestVerificationError("JSON manifest解析失败") from exc
+    if isinstance(payload, dict) and (
+        payload.get("backup_mode") == "forensic" or payload.get("healthy_backup") is False
+    ):
+        raise ManifestVerificationError("现场留存包不是可恢复的健康备份")
     if not isinstance(payload, dict) or payload.get("manifest_version") != MANIFEST_VERSION:
         raise ManifestVerificationError("manifest版本缺失或不兼容")
     if not isinstance(payload.get("files"), list):
@@ -419,12 +426,20 @@ def _remove_path(path: Path) -> None:
 
 def _copy_for_switch(source: Path, destination: Path) -> Path:
     temporary = destination.parent / f".{destination.name}.restore-{uuid4().hex}"
-    if source.is_dir():
-        shutil.copytree(source, temporary)
-    else:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, temporary)
+    try:
+        if source.is_dir():
+            shutil.copytree(source, temporary)
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, temporary)
+    except BaseException:
+        _remove_path(temporary)
+        raise
     return temporary
+
+
+def _sqlite_sidecars(destination: Path) -> tuple[Path, ...]:
+    return tuple(destination.with_name(destination.name + suffix) for suffix in SQLITE_SIDECAR_SUFFIXES)
 
 
 def restore_to_production(
@@ -438,6 +453,7 @@ def restore_to_production(
     lock_path: str | Path | None = None,
     permission_metadata_builder=None,
     switch_hook=None,
+    forensic_pre_restore: bool = False,
 ) -> dict:
     if not force_production or confirmation != "RESTORE":
         raise ProductionRestoreNotConfirmed(
@@ -445,6 +461,13 @@ def restore_to_production(
         )
     project = Path(project_root).resolve()
     data_root = project / "data"
+    pre_output = Path(pre_restore_output_dir).expanduser()
+    if forensic_pre_restore:
+        _reject_forensic_links(data_root)
+        _reject_forensic_links(pre_output.absolute())
+        pre_output = validate_output_directory(pre_output, project_root=project, data_root=data_root)
+    else:
+        pre_output = pre_output.resolve()
     effective_lock_path = lock_path or resolve_collection_lock_path(base_dir=project)
     restore_id = f"restore_{uuid4().hex[:12]}"
     gate = acquire_collection_singleflight(
@@ -455,19 +478,11 @@ def restore_to_production(
     if not gate.acquired:
         return {"status": "busy", "exit_code": 2, "real_api_calls": 0}
 
-    pre_output = Path(pre_restore_output_dir).expanduser().resolve()
     restored_root = pre_output / f"candidate-{uuid4().hex}"
     rollback_root = pre_output / f"rollback-{uuid4().hex}"
     moved = []
     installed = []
     try:
-        pre_backup = create_runtime_backup(
-            output_dir=pre_output,
-            project_root=project,
-            data_root=data_root,
-            permission_metadata_builder=permission_metadata_builder,
-            _existing_gate=gate,
-        )
         candidate = restore_runtime_backup(
             archive_path,
             checksum_path=checksum_path,
@@ -475,6 +490,15 @@ def restore_to_production(
         )
         restored = Path(candidate["path"])
         mappings = _production_mappings(restored, candidate["manifest"], data_root)
+        pre_backup = create_runtime_backup(
+            output_dir=pre_output,
+            project_root=project,
+            data_root=data_root,
+            permission_metadata_builder=permission_metadata_builder,
+            forensic=forensic_pre_restore,
+            status_path=None,
+            _existing_gate=gate,
+        )
         rollback_root.mkdir(parents=True, exist_ok=False)
         os.chmod(rollback_root, 0o700)
 
@@ -491,18 +515,29 @@ def restore_to_production(
             try:
                 for index, (source, destination) in enumerate(mappings):
                     relative = destination.relative_to(data_root)
-                    rollback = rollback_root / relative
-                    rollback.parent.mkdir(parents=True, exist_ok=True)
-                    if destination.exists():
-                        os.replace(destination, rollback)
-                        moved.append((rollback, destination))
+                    sidecars = _sqlite_sidecars(destination) if relative.as_posix() in SQLITE_FILENAMES else ()
+                    for member in (destination, *sidecars):
+                        if sidecars and (member.is_symlink() or member.is_junction() or
+                                         (member.exists() and not member.is_file())):
+                            raise RuntimeRestoreError("SQLite切换组包含非普通文件")
+                    for member in (destination, *sidecars):
+                        if member.exists():
+                            rollback = rollback_root / member.relative_to(data_root)
+                            rollback.parent.mkdir(parents=True, exist_ok=True)
+                            os.replace(member, rollback)
+                            moved.append((rollback, member))
                     temporary = _copy_for_switch(source, destination)
-                    os.replace(temporary, destination)
-                    installed.append(destination)
+                    try:
+                        os.replace(temporary, destination)
+                    finally:
+                        _remove_path(temporary)
+                    installed.append((destination, sidecars))
                     if switch_hook is not None:
                         switch_hook(source, destination, index)
-            except Exception:
-                for path in reversed(installed):
+            except BaseException:
+                for path, sidecars in reversed(installed):
+                    for sidecar in sidecars:
+                        _remove_path(sidecar)
                     _remove_path(path)
                 for rollback, destination in reversed(moved):
                     destination.parent.mkdir(parents=True, exist_ok=True)
