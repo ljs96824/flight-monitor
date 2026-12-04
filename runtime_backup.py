@@ -28,12 +28,18 @@ from collection_singleflight import (
     resolve_collection_lock_path,
 )
 from local_file_lock import file_lock
-from readonly_snapshot import create_readonly_snapshot, sha256_file
+from readonly_snapshot import SQLITE_FILENAMES, create_readonly_snapshot, sha256_file
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_DATA_ROOT = PROJECT_ROOT / "data"
 MANIFEST_VERSION = "runtime_backup_manifest_v1"
+FORENSIC_MANIFEST_VERSION = "runtime_forensic_manifest_v1"
+SQLITE_SIDECAR_SUFFIXES = ("-journal", "-wal", "-shm")
+_MANAGED_SQLITE_SIDECARS = frozenset(
+    f"{db}{suffix}" for db in SQLITE_FILENAMES for suffix in SQLITE_SIDECAR_SUFFIXES
+)
+_FORENSIC_TRANSIENT_PATTERNS = ("*.lock", "*.tmp", "*.partial-*")
 
 RUNTIME_BACKUP_SPEC = {
     "version": "runtime_backup_v2",
@@ -186,7 +192,7 @@ def _classify(relative: str) -> str | None:
         return "evidence_parent"
     if value in RUNTIME_BACKUP_SPEC["diagnostics"]:
         return "diagnostics"
-    if value in RUNTIME_BACKUP_SPEC["excluded_exact"]:
+    if value in _MANAGED_SQLITE_SIDECARS or value in RUNTIME_BACKUP_SPEC["excluded_exact"]:
         return "excluded"
     if top in RUNTIME_BACKUP_SPEC["excluded_prefixes"]:
         return "excluded"
@@ -416,6 +422,7 @@ def _strict_yaml(path: Path):
 
 def _strict_jsonl(path: Path) -> int:
     count = 0
+    line_number = 0
     line_number = 0
     try:
         with path.open("r", encoding="utf-8") as handle:
@@ -713,8 +720,11 @@ def _atomic_text(path: Path, content: str, *, mode: int = 0o600) -> None:
             temporary.unlink()
 
 
-def _publish_archive(staging: Path, output: Path, backup_id: str) -> tuple[Path, Path, str]:
-    final_archive = output / f"flight-monitor-{backup_id}.tar.gz"
+def _publish_archive(
+    staging: Path, output: Path, backup_id: str, *, forensic: bool = False,
+) -> tuple[Path, Path, str]:
+    prefix = "flight-monitor-forensic" if forensic else "flight-monitor"
+    final_archive = output / f"{prefix}-{backup_id}.tar.gz"
     temporary = output / f".{final_archive.name}.partial-{uuid4().hex}"
     try:
         with tarfile.open(temporary, "w:gz", format=tarfile.PAX_FORMAT, encoding="utf-8") as bundle:
@@ -774,13 +784,16 @@ def _capture_phase_a(
             _strict_json(feedback)
         _strict_yaml(data_root / "runtime_config.yaml")
 
-        create_readonly_snapshot(
-            "core_snapshot",
-            source_dir=data_root,
-            output_root=staging,
-            generated_at=created_at_utc,
-            metadata_builder=permission_metadata_builder,
-        )
+        try:
+            create_readonly_snapshot(
+                "core_snapshot",
+                source_dir=data_root,
+                output_root=staging,
+                generated_at=created_at_utc,
+                metadata_builder=permission_metadata_builder,
+            )
+        except (sqlite3.Error, RuntimeError, TimeoutError) as exc:
+            raise RuntimeStateValidationError(f"核心快照创建失败: {type(exc).__name__}") from exc
         for item in inventory["selected"]:
             if item.source_rel in {"prices.db", "observations.sqlite3", "api_usage.json"}:
                 continue
@@ -819,6 +832,79 @@ def _backup_id(timestamp: datetime, label: str | None = None) -> str:
     return f"{prefix}-{uuid4().hex[:8]}"
 
 
+def _reject_forensic_links(path: Path) -> None:
+    if any(part.is_symlink() or part.is_junction() for part in (path, *path.parents)):
+        raise RuntimeStateValidationError("现场留存不允许符号链接或目录联接")
+
+
+def _forensic_diagnosis(path: Path) -> str | None:
+    try:
+        if path.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
+            inspect_sqlite(path)
+        elif path.suffix.lower() == ".json":
+            _strict_json(path)
+        elif path.suffix.lower() == ".jsonl":
+            _strict_jsonl(path)
+        elif path.suffix.lower() in (".yaml", ".yml"):
+            _strict_yaml(path)
+    except RuntimeStateValidationError as exc:
+        return type(exc.__cause__ or exc).__name__
+    return None
+
+
+def _capture_forensic(staging: Path, data: Path, backup_id: str, created_at_utc: str) -> dict:
+    if not data.is_dir():
+        raise RequiredRuntimeStateMissing("运行数据目录不存在")
+    files = []
+    issues = []
+    with ExitStack() as locks:
+        for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml", "backup_status.json"):
+            path = data / name
+            lock = path.with_name(path.name + ".lock")
+            _reject_forensic_links(path)
+            _reject_forensic_links(lock)
+            if path.is_file():
+                locks.enter_context(file_lock(path))
+        for path, relative, is_directory in _relative_paths(data):
+            _reject_forensic_links(path)
+            if not _is_within(path.resolve(), data):
+                raise RuntimeStateValidationError("现场路径逃出数据目录")
+            if is_directory or any(_matches_pattern(relative, pat) for pat in _FORENSIC_TRANSIENT_PATTERNS):
+                continue
+            if not path.is_file():
+                raise RuntimeStateValidationError("现场存在非普通文件")
+            archive_path = f"raw_data/{relative}"
+            target = staging / archive_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+            files.append({
+                "path": archive_path, "source_rel": relative,
+                "bytes": target.stat().st_size, "sha256": sha256_file(target),
+            })
+            if _classify(relative) is None:
+                issues.append({"path": relative, "type": "unclassified"})
+    # Diagnose the captured files, not the production originals. The registered
+    # SQLite reader uses immutable=1 and cannot recover or checkpoint the image.
+    for item in files:
+        target = staging / item["path"]
+        error = _forensic_diagnosis(target)
+        if error is not None:
+            issues.append({"path": item["source_rel"], "type": "validation", "error": error})
+    captured = {item["source_rel"] for item in files}
+    missing = sorted(set(RUNTIME_BACKUP_SPEC["required_core"]) - captured)
+    issues.extend({"path": name, "type": "missing_required"} for name in missing)
+    return {
+        "manifest_version": FORENSIC_MANIFEST_VERSION,
+        "backup_mode": "forensic",
+        "healthy_backup": False,
+        "backup_id": backup_id,
+        "created_at_utc": created_at_utc,
+        "missing_required": missing,
+        "forensic_issues": issues,
+        "files": files,
+    }
+
+
 def create_runtime_backup(
     *,
     output_dir: str | Path,
@@ -838,9 +924,18 @@ def create_runtime_backup(
     _existing_gate=None,
     status_path: str | Path | None = None,
     label: str | None = None,
+    forensic: bool = False,
 ) -> dict:
-    project = Path(project_root).resolve()
-    data = Path(data_root or project / "data").resolve()
+    supplied_project = Path(project_root)
+    project = supplied_project.resolve()
+    supplied_data = Path(data_root or project / "data")
+    if forensic:
+        if replay_route is not None or replay_pair is not None:
+            raise RuntimeBackupError("现场留存不支持报告复放")
+        _reject_forensic_links(supplied_project.absolute())
+        _reject_forensic_links(supplied_data.absolute())
+        _reject_forensic_links(Path(output_dir).expanduser().absolute())
+    data = supplied_data.resolve()
     output = validate_output_directory(
         output_dir,
         project_root=project,
@@ -856,19 +951,32 @@ def create_runtime_backup(
     timestamp = timestamp.astimezone(timezone.utc)
     created_at_utc = timestamp.isoformat().replace("+00:00", "Z")
     backup_id = _backup_id(timestamp, label)
-    inventory = scan_runtime_state(
-        data,
-        include_payloads=include_payloads,
-        round_log_days=round_log_days,
-        include_diagnostics=include_diagnostics,
-        strict=strict,
-        today=timestamp.astimezone().date(),
-    )
+    if not forensic:
+        scan_runtime_state(
+            data,
+            include_payloads=include_payloads,
+            round_log_days=round_log_days,
+            include_diagnostics=include_diagnostics,
+            strict=strict,
+            today=timestamp.astimezone().date(),
+        )
 
     owns_gate = _existing_gate is None
     gate = _existing_gate
     if gate is None:
         effective_lock_path = lock_path or resolve_collection_lock_path(base_dir=project)
+        if forensic:
+            gate_path = Path(effective_lock_path).absolute()
+            _reject_forensic_links(gate_path)
+            status_files = [data / "backup_status.json"]
+            if status_path is not None:
+                status_files.append(Path(status_path))
+            if any(
+                gate_path.resolve() == path.resolve()
+                or (gate_path.exists() and path.exists() and gate_path.samefile(path))
+                for path in status_files
+            ):
+                raise RuntimeStateValidationError("单飞锁不能使用备份状态文件")
         gate = acquire_collection_singleflight(
             f"backup_{backup_id}",
             lock_path=effective_lock_path,
@@ -881,8 +989,37 @@ def create_runtime_backup(
             "backup_id": backup_id,
             "archive_path": None,
             "checksum_path": None,
-            "holder": dict(gate.holder or {}),
+            **(
+                {"healthy_backup": False, "production_state_changed": False, "real_api_calls": 0}
+                if forensic else {"holder": dict(gate.holder or {})}
+            ),
         }
+
+    if forensic:
+        try:
+            output.mkdir(parents=True, exist_ok=True)
+            os.chmod(output, 0o700)
+            with tempfile.TemporaryDirectory(prefix="runtime-forensic-", dir=output) as directory:
+                staging = Path(directory)
+                manifest = _capture_forensic(staging, data, backup_id, created_at_utc)
+                _write_manifest(staging / "manifest.json", manifest)
+                archive, checksum, archive_hash = _publish_archive(staging, output, backup_id, forensic=True)
+            return {
+                "status": "forensic_preserved",
+                "exit_code": 0,
+                "backup_id": backup_id,
+                "archive_path": str(archive),
+                "checksum_path": str(checksum),
+                "archive_sha256": archive_hash,
+                "file_count": len(manifest["files"]),
+                "total_bytes": sum(item["bytes"] for item in manifest["files"]),
+                "healthy_backup": False,
+                "production_state_changed": False,
+                "real_api_calls": 0,
+            }
+        finally:
+            if owns_gate:
+                gate.release()
 
     try:
         # The preflight scan protects the lock-free failure path; this second scan
@@ -999,6 +1136,16 @@ def sanitized_backup_summary(
     replay: dict | None = None,
     production_state_changed: bool = False,
 ) -> dict:
+    if result.get("healthy_backup") is False:
+        return {
+            "status": result.get("status"),
+            "archive_sha256": result.get("archive_sha256"),
+            "file_count": result.get("file_count"),
+            "total_bytes": result.get("total_bytes"),
+            "healthy_backup": False,
+            "production_state_changed": False,
+            "real_api_calls": 0,
+        }
     if result.get("status") == "busy":
         return {
             "status": "busy",

@@ -69,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     _capture_arguments(create)
     create.add_argument("--route", help="可选：同时冻结该城市航线的两份分析报告")
     create.add_argument("--pair", help="可选机场对，如 PVG-KIX")
+    create.add_argument("--forensic", action="store_true", help="留存原始损坏现场，不生成健康备份凭证")
 
     verify = commands.add_parser("verify", help="解压到临时目录并完整核验后删除")
     verify.add_argument("--archive", required=True)
@@ -84,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--confirm-production-restore", default="")
     restore.add_argument("--project-root", default=str(PROJECT_ROOT))
     restore.add_argument("--pre-restore-output-dir")
+    restore.add_argument("--forensic-pre-restore", action="store_true", help="生产应急恢复前原样留存现场")
     restore.add_argument("--backup-status")
     restore.add_argument("--verify-off-disk")
     restore.add_argument("--off-disk-kind", default="external_path")
@@ -188,16 +190,25 @@ def main(argv=None) -> int:
     if direct_create:
         arguments.insert(0, "create")
     args = parser.parse_args(arguments)
+    forensic = getattr(args, "forensic", False)
+    forensic_pre_restore = getattr(args, "forensic_pre_restore", False)
+    if forensic and (args.route is not None or args.pair is not None):
+        parser.error("--forensic不可与--route或--pair同时使用")
+    if forensic_pre_restore and (
+        not args.force_production or args.confirm_production_restore != "RESTORE" or not args.pre_restore_output_dir
+    ):
+        parser.error("--forensic-pre-restore需要--force-production、--confirm-production-restore RESTORE和--pre-restore-output-dir")
     try:
         if args.command == "create":
             result = create_runtime_backup(
                 **_create_kwargs(args),
                 replay_route=args.route,
                 replay_pair=args.pair,
+                **({"forensic": True} if forensic else {}),
             )
             _print_summary(
                 _direct_create_summary(result)
-                if direct_create
+                if direct_create and not forensic
                 else sanitized_backup_summary(result)
             )
             if result.get("status") == "created":
@@ -235,6 +246,7 @@ def main(argv=None) -> int:
                     confirmation=args.confirm_production_restore,
                     project_root=args.project_root,
                     pre_restore_output_dir=args.pre_restore_output_dir,
+                    **({"forensic_pre_restore": True} if forensic_pre_restore else {}),
                 )
                 _print_summary(
                     {
@@ -307,7 +319,8 @@ def main(argv=None) -> int:
         OSError,
         ValueError,
     ) as exc:
-        print(f"[运行备份失败] {type(exc).__name__}: {exc}", file=sys.stderr)
+        detail = "" if forensic or forensic_pre_restore else f": {exc}"
+        print(f"[运行备份失败] {type(exc).__name__}{detail}", file=sys.stderr)
         return 1
     raise AssertionError(f"unknown command: {args.command}")
 
