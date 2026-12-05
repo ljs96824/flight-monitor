@@ -1666,10 +1666,8 @@ def _parse_clock_bound(value: str, *, allow_end_24: bool = False) -> tuple[int, 
 
 
 def _normalize_custom_window_pair(start_raw: str, end_raw: str) -> list[str]:
-    start, start_text = _parse_clock_bound(start_raw)
-    end, end_text = _parse_clock_bound(end_raw, allow_end_24=True)
-    if start > end:
-        raise ValueError("时间窗终点不能早于起点")
+    _, start_text = _parse_clock_bound(start_raw)
+    _, end_text = _parse_clock_bound(end_raw, allow_end_24=True)
     return [start_text, end_text]
 
 
@@ -1725,7 +1723,10 @@ def early_morning_allowed_from_windows(mode: str, windows: list[list[str]]) -> b
     for start, end in windows:
         start_min, _ = _parse_clock_bound(start)
         end_min, _ = _parse_clock_bound(end, allow_end_24=True)
-        if start_min <= 480 < end_min or start_min == 360:
+        if start_min > end_min:
+            if 480 < end_min:
+                return True
+        elif start_min <= 480 < end_min or start_min == 360:
             return True
     return False
 
@@ -2180,6 +2181,8 @@ def build_subscription(form) -> dict:
     if same_day_round_trip:
         return_date_value = depart_date_value
     elif round_trip:
+        if not (form.get("return_date") or "").strip():
+            raise ValueError("往返监控需填写返程日期；若只需监控单程，请将行程类型切换为「单程」")
         return_date_value = _parse_iso_calendar_date(form.get("return_date"), "返程日期")
         if return_date_value < depart_date_value:
             raise ValueError("返程日期不能早于出发日期")

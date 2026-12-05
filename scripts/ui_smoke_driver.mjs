@@ -679,7 +679,7 @@ const quickContract = await evaluate(`(() => {
     csrfToken: Boolean(form.querySelector('input[name="csrf_token"][type="hidden"]')?.value),
   };
 })()`);
-if (quickContract.page !== "quick" || !quickContract.form || !quickContract.allRequiredVisible || quickContract.visibleControlCount > 12 || !quickContract.csrfToken) {
+if (quickContract.page !== "quick" || !quickContract.form || quickContract.requiredCount !== 4 || !quickContract.allRequiredVisible || quickContract.visibleControlCount > 12 || !quickContract.csrfToken) {
   throw new Error(`快速页契约失败: ${JSON.stringify(quickContract)}`);
 }
 console.log(`[UI smoke] 页1必填=${quickContract.requiredCount} 可见可交互=True 可见控件=${quickContract.visibleControlCount}`);
@@ -713,9 +713,44 @@ await evaluate(`(() => {
   set('origin_select', '上海');
   set('destination', '北京');
   set('depart_date', '${localDate(depart)}');
-  set('return_date', '${localDate(returned)}');
   set('round_trip', 'true');
   set('passenger_count', '1');
+  return true;
+})()`);
+const blockedReturn = await evaluate(`(() => {
+  const form = document.querySelector('form[data-page-mode="quick"]');
+  if (form.elements.return_date.value) throw new Error('预检返程日期非空');
+  form.requestSubmit();
+  return {
+    stillOnQuick: location.pathname === '/',
+    focused: document.activeElement?.name,
+    message: document.getElementById('return-date-status')?.textContent.trim() || '',
+  };
+})()`);
+if (!blockedReturn.stillOnQuick || blockedReturn.focused !== "return_date"
+    || !blockedReturn.message.includes("往返监控需填写返程日期") || !blockedReturn.message.includes("单程")
+    || (await filePresenceAndSha256(subscriptionsPath)).exists) {
+  throw new Error(`空返程拦截失败: ${JSON.stringify(blockedReturn)}`);
+}
+await chooseSelectValue("round_trip", "false");
+await waitFor(`(() => {
+  const input = document.querySelector('[name="return_date"]');
+  return !input.required && input.disabled
+    && document.querySelector('[data-return-date-label]').textContent.trim() === '返程日期（单程无需填写）'
+    && document.getElementById('return-date-status').textContent.includes('已切换为单程监控');
+})()`, "单程禁用返程日期");
+await chooseSelectValue("round_trip", "true");
+await waitFor(`(() => {
+  const input = document.querySelector('[name="return_date"]');
+  return input.required && !input.disabled
+    && document.querySelector('[data-return-date-label]').textContent.trim() === '返程日期（往返必填）';
+})()`, "往返恢复必填");
+console.log("[UI smoke] 页1往返必填与单往返联动=PASS 空返程前置拦截聚焦+零写入；单程禁用免填→往返恢复必填");
+await evaluate(`(() => {
+  const input = document.querySelector('[name="return_date"]');
+  input.value = '${localDate(returned)}';
+  input.dispatchEvent(new Event('input', {bubbles:true}));
+  input.dispatchEvent(new Event('change', {bubbles:true}));
   return true;
 })()`);
 await setCheckboxValuesByClick("travel_scenario", ["tourism", "family"]);

@@ -531,10 +531,31 @@ def _field_spec(name: str, values: Mapping, *, page_mode: str) -> dict:
                 )
             )
             known_values.add(selected_value)
+    label = LABELS.get(name, name.replace("_", " "))
+    required = name in {"origin_select", "destination", "depart_date"}
+    return_date_status = ""
+    if name == "return_date":
+        is_same_day = page_mode == "full" and _truthy(
+            _first(values, "same_day_round_trip", DEFAULTS.get("same_day_round_trip", "false"))
+        )
+        is_round_trip = is_same_day or _truthy(
+            _first(values, "round_trip", DEFAULTS.get("round_trip", "true"))
+        )
+        if is_same_day:
+            label = "返程日期（当天往返自动同出发日）"
+            return_date_status = "当天往返将自动使用出发日期作为返程日期。"
+        elif is_round_trip:
+            label = "返程日期（往返必填）"
+            required = True
+            if not value:
+                return_date_status = "当前为往返监控，请填写返程日期；若只需监控单程，请将行程类型切换为「单程」。"
+        else:
+            label = "返程日期（单程无需填写）"
+            return_date_status = "已切换为单程监控，无需填写返程日期。"
     return {
         "name": name,
         "id": f"field-{name.replace('_', '-')}",
-        "label": LABELS.get(name, name.replace("_", " ")),
+        "label": label,
         "type": field_type,
         "checkbox_group": name in MULTI_CHECKBOX_FIELDS,
         "value": "" if value is None else str(value),
@@ -551,7 +572,8 @@ def _field_spec(name: str, values: Mapping, *, page_mode: str) -> dict:
             }
             for option_value, option_label in options
         ],
-        "required": name in {"origin_select", "destination", "depart_date"},
+        "required": required,
+        "return_date_status": return_date_status,
         "min": 0 if name in NUMBER_FIELDS else None,
         "visibility": (
             "notification-email"
@@ -601,11 +623,11 @@ def _concept_spec(
         result["directional_window_fields"] = [
             fields_by_name[name] for name in directional_names
         ]
-        result["custom_window_open"] = any(
-            field["value"].strip() for field in result["custom_window_fields"]
-        )
         result["directional_window_open"] = any(
             field["value"].strip() for field in result["directional_window_fields"]
+        )
+        result["custom_window_open"] = result["directional_window_open"] or any(
+            field["value"].strip() for field in result["custom_window_fields"]
         )
     if concept_name == "transfer":
         fields_by_name = {field["name"]: field for field in visible}
@@ -838,6 +860,8 @@ FORM_PAGE_TEMPLATE = r"""
     .candidate-list { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
     .candidate-list button { border:1px solid var(--line); background:#fff; border-radius:6px; padding:5px 8px; cursor:pointer; }
     .location-status, #price-hint { min-height:20px; color:var(--muted); font-size:13px; margin-top:6px; }
+    input:disabled, select:disabled, textarea:disabled { background:var(--soft); color:var(--muted); cursor:not-allowed; }
+    .field-status-error { color:#b42318; font-weight:600; }
     .server-error { border-left:4px solid #b42318; background:#fff2f0; padding:12px 14px; margin:18px 0; color:#7a271a; }
     .conditional-block[hidden] { display:none !important; }
     .submit-band { padding:28px 0 0; display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
@@ -915,8 +939,12 @@ FORM_PAGE_TEMPLATE = r"""
             {% for option in field.options %}<option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>{% endfor %}
           </select>
         {% else %}
-          <label for="{{ field.id }}">{{ field.label }}</label>
+          <label for="{{ field.id }}"{% if field.name == 'return_date' %} data-return-date-label="true"{% endif %}>{{ field.label }}</label>
           <input id="{{ field.id }}" name="{{ field.name }}" type="{{ field.type }}" value="{{ field.value }}"{% if field.required %} required{% endif %}{% if field.min is not none %} min="{{ field.min }}"{% endif %}>
+          {% if field.name == 'return_date' %}
+          {% set return_date_error = form_error and ('返程日期' in form_error or '往返监控' in form_error) %}
+          <div id="return-date-status" class="location-status{% if return_date_error %} field-status-error{% endif %}" data-return-date-status="true" aria-live="polite">{{ form_error if return_date_error else field.return_date_status }}</div>
+          {% endif %}
         {% endif %}
         {% if field.name == 'destination' %}
           <div id="destination-candidates" class="candidate-list" aria-live="polite"></div>
@@ -959,7 +987,7 @@ FORM_PAGE_TEMPLATE = r"""
                 <summary>去程/返程分别设置（可选，填写即覆盖通用）</summary>
                 <div class="time-window-body field-grid">{% for field in concept.directional_window_fields %}{{ render_field(field) }}{% endfor %}</div>
               </details>
-              <p class="hint">生效优先级：分方向完整时间窗 > 通用完整时间窗 > 时段偏好。起止只填一项视为未完成，不覆盖下一层。</p>
+              <p class="hint">生效优先级：分方向完整时间窗 > 通用完整时间窗 > 时段偏好。起止只填一项视为未完成，不覆盖下一层。支持跨午夜时段（如 22:30 至 01:30）。</p>
             </div>
           </details>
           {% elif concept.name == 'cabin' %}
@@ -1116,6 +1144,49 @@ FORM_PAGE_TEMPLATE = r"""
         const element = field(name);
         if (!element) return '';
         return String(element.value || '').trim();
+      }
+      const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+      const returnDateStatus = document.getElementById('return-date-status');
+      const returnDateLabel = document.querySelector('[data-return-date-label]');
+      function setReturnDateStatus(message, error = false) {
+        if (!returnDateStatus) return;
+        returnDateStatus.textContent = message;
+        returnDateStatus.classList.toggle('field-status-error', error);
+      }
+      function updateTripDirectionState() {
+        const returnInput = field('return_date');
+        if (!returnInput) return false;
+        const sameDay = Boolean(field('same_day_round_trip')?.checked);
+        const meetingImpliesSameDay = [...(field('trip_natures')?.selectedOptions || [])]
+          .some(option => ['meeting', 'business_meeting'].includes(option.value))
+          && Boolean(scalar('meeting_start') || scalar('meeting_end'));
+        const effectiveSameDay = sameDay || meetingImpliesSameDay;
+        const isRoundTrip = effectiveSameDay || scalar('round_trip') !== 'false';
+        returnInput.removeAttribute('min');
+        if (effectiveSameDay) {
+          returnInput.disabled = false;
+          returnInput.required = false;
+          returnDateLabel.textContent = '返程日期（当天往返自动同出发日）';
+          setReturnDateStatus('当天往返将自动使用出发日期作为返程日期。');
+        } else if (!isRoundTrip) {
+          returnInput.disabled = true;
+          returnInput.required = false;
+          returnDateLabel.textContent = '返程日期（单程无需填写）';
+          setReturnDateStatus('已切换为单程监控，无需填写返程日期。');
+        } else {
+          returnInput.disabled = false;
+          returnInput.required = true;
+          const depart = scalar('depart_date');
+          const returned = scalar('return_date');
+          if (isoDate.test(depart)) returnInput.min = depart;
+          returnDateLabel.textContent = '返程日期（往返必填）';
+          if (!returned && !returnDateStatus.classList.contains('field-status-error')) {
+            setReturnDateStatus('当前为往返监控，请填写返程日期；若只需监控单程，请将行程类型切换为「单程」。');
+          } else if (isoDate.test(returned) && (!isoDate.test(depart) || returned >= depart)) {
+            setReturnDateStatus('');
+          }
+        }
+        return isRoundTrip && !effectiveSameDay;
       }
       function resolveExact(raw) {
         const value = String(raw || '').trim();
@@ -1348,6 +1419,11 @@ FORM_PAGE_TEMPLATE = r"""
       });
       form.addEventListener('input', scheduleSummary);
       form.addEventListener('change', scheduleSummary);
+      ['round_trip', 'depart_date', 'return_date', 'same_day_round_trip', 'trip_natures', 'meeting_start', 'meeting_end']
+        .forEach(name => {
+          field(name)?.addEventListener('input', updateTripDirectionState);
+          field(name)?.addEventListener('change', updateTripDirectionState);
+        });
       form.addEventListener('submit', event => {
         updateLocations();
         if (!resolveExact(originRaw()) || !resolveExact(scalar('destination'))) {
@@ -1356,7 +1432,25 @@ FORM_PAGE_TEMPLATE = r"""
           if (destinationStatus) destinationStatus.textContent = '请先选择可识别的出发地和目的地。';
           return;
         }
+        if (updateTripDirectionState()) {
+          const returnInput = field('return_date');
+          const depart = scalar('depart_date');
+          const returned = scalar('return_date');
+          if (!returned) {
+            event.preventDefault();
+            setReturnDateStatus('往返监控需填写返程日期；若只需监控单程，请将行程类型切换为「单程」', true);
+            returnInput?.focus();
+            return;
+          }
+          if (isoDate.test(depart) && isoDate.test(returned) && returned < depart) {
+            event.preventDefault();
+            setReturnDateStatus('返程日期不能早于出发日期', true);
+            returnInput?.focus();
+            return;
+          }
+        }
       });
+      updateTripDirectionState();
       updateLocations();
       updatePassengerProfile();
       updateEmailVisibility();
