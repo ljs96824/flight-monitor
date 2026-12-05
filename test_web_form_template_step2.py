@@ -1,6 +1,7 @@
 import re
 import unittest
 
+import main
 import web_form
 from form_pages import OPTIONS
 from web_form import build_subscription
@@ -242,7 +243,7 @@ class WebFormTemplateStep2Test(unittest.TestCase):
                 "primary_goal": "buy_timing",
                 "notification_method": "pushplus",
                 "notification_frequency": "important_only",
-                "adult_count": "2",
+                "adult_count": "8",
                 "child_count": "0",
                 "elderly_count": "0",
                 "infant_count": "0",
@@ -274,6 +275,8 @@ class WebFormTemplateStep2Test(unittest.TestCase):
         self.assertEqual(subscription["constraints"]["business_seats"], 2)
         self.assertEqual(subscription["constraints"]["economy_seats"], 6)
         self.assertEqual(subscription["basic"]["passenger_count"], 8)
+        self.assertEqual(subscription["preferences"]["passengers"], {"adult": 8, "child": 0, "elderly": 0, "infant": 0})
+        self.assertEqual(main.normalize_subscription(subscription)["basic"]["passenger_count"], 8)
         self.assertEqual(subscription["constraints"]["reimburse_per_person"], 5000)
 
     def test_duplicate_travel_scene_fields_are_removed_from_ui(self):
