@@ -173,11 +173,11 @@ SCOPE_HASHES = {
         "parse_count_alias": "e8fb2db431937ceb071e04eef4056b6f78e138028a502b2bbb4c105e861ddbba",
         "parse_short_transfer_limit": "6a40ee28123e832fac13a624b2060be9566c17587b30bcb3ece15cadd9aa458e",
         "_parse_clock_bound": "628b5b72e3a74931d405002369dd7d0c0a7925392a35855bff8725551f7a0716",
-        "_normalize_custom_window_pair": "69872e81b9f9db78c18c1d91b67e030e46c7a04f01c7f90c71d92839b270ccc5",
+        "_normalize_custom_window_pair": "f1e564828b92940b641ee8e20ed9143030a828704d3064a48ad5437fe995d6b2",
         "_parse_iso_calendar_date": "301094a3ba1b8d1c01e7b92b3ecaa6bc7e73e88fa3e7c93028eea72e54879220",
         "precise_window": "17ee3c198fb793e8b30411a2301fa8fe730f37e807aa6a6bcefd54c39d96ea28",
-        "early_morning_allowed_from_windows": "830e76a36a155ac173b51d6103e8d8f2187675ec94b90344cd12aee109e08ff7",
-        "build_subscription": "bac2006f780ee46f7163a315bd916ae7b9709e7a212e089eeafa0fc4c01829a7",
+        "early_morning_allowed_from_windows": "f58594db04926544b83c0b0eedce4dee1e31a9b0cd45d0bc2521720bbc98f81c",
+        "build_subscription": "dc201332a4270d1ce38060c83ae5a992897352f504bd3d3a2bafa0678f67079f",
         "quick_update_subscription": "84a39f85a119063e6ba76914d71d21205586271c9b7ac20bf6f168b4174c10a1"
     },
     "form_structure.py": {
@@ -278,7 +278,7 @@ class TestTrack1TransferTeamAndPassengerCounts(FormContract):
 class TestTrack2TimeWindowsDatesAndOriginPrecedence(FormContract):
     def test_g04_custom_time_windows_reject_invalid_or_inverted_bounds_and_zero_pad_minutes(self):
         bad = [("25:00", "24:00"), ("06:00", "24:01"), ("08:99", "10:00"), ("24:00", "24:00"),
-               ("noon", "18:00"), ("18:00", "09:00"), ("22:30", "01:30")]
+               ("24:00", "01:30"), ("noon", "18:00")]
         for start, end in bad:
             with self.assertRaises(ValueError):
                 web.build_subscription(form(time_preference="custom", departure_time_start=start, departure_time_end=end))
@@ -289,7 +289,8 @@ class TestTrack2TimeWindowsDatesAndOriginPrecedence(FormContract):
                     web.build_subscription(form(ux2_concept_form="true", round_trip="true", return_date="2026-12-11",
                                                 **{pair+"_start":start, pair+"_end":end}))
         for start, end, expected in (("7:05","9:30",["07:05","09:30"]), ("16:00","24:00",["16:00","24:00"]),
-                                     ("09:00","09:00",["09:00","09:00"])):
+                                     ("09:00","09:00",["09:00","09:00"]),
+                                     ("18:00","09:00",["18:00","09:00"]), ("22:30","1:30",["22:30","01:30"])):
             v = form(time_preference="custom", departure_time_start=start, departure_time_end=end)
             self.assertEqual(web.precise_window(v, "departure_time_start", "departure_time_end"), [expected])
             windows = web.build_subscription(v)["advanced_rules"]["time_windows"]
@@ -301,6 +302,8 @@ class TestTrack2TimeWindowsDatesAndOriginPrecedence(FormContract):
             windows = web.build_subscription(v)["advanced_rules"]["time_windows"]
             self.assertEqual(windows["return_departure"], [expected])
         self.assertTrue(web.early_morning_allowed_from_windows("custom", [["7:00", "10:00"]]))
+        self.assertTrue(web.early_morning_allowed_from_windows("custom", [["22:30", "08:30"]]))
+        self.assertFalse(web.early_morning_allowed_from_windows("custom", [["22:30", "01:30"]]))
         quick = form(monitor_mode="quick", ux2_concept_form="true", time_preference="custom",
                      shared_departure_window_start="bad", shared_departure_window_end="99:99",
                      departure_time_start="25:00", departure_time_end="01:00")
@@ -382,7 +385,7 @@ class TestTrack3QuickUpdateAndWebEndToEnd(FormContract):
 
     def test_g08_subscribe_and_edit_routes_block_invalid_submissions_and_roundtrip_all_r63_contracts(self):
         for invalid in (dict(depart_date="2026-02-30"), dict(child_count="-1"),
-                        dict(time_preference="custom", departure_time_start="18:00",departure_time_end="09:00")):
+                        dict(time_preference="custom", departure_time_start="24:00",departure_time_end="09:00")):
             self.assertEqual(self.client.post("/subscribe",data=form(**invalid)).status_code,400)
             self.assertFalse(self.path.exists())
             self.start.assert_not_called()

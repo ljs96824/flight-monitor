@@ -73,9 +73,9 @@ PROTECTED = {
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "research_cohort.py": (26878, "0becbaf2d12d9775d379240fc5f7782dd6356b01e165a45349da4a8190ecd801"),
     "basket_collect.py": (39889, "ea960f9af597e70450920796fe398f238d161eb0c28071c136f853f158572f06"),
-    "web_form.py": (128476, "1e80d72587d7a7ce2e58dc30d0fbcf5301031923eac0131b5a03cb12a01653db"),
+    "web_form.py": (128668, "aad639de9cbb347898047b0c5611c46d0ea8f35a05439ede54632f3799e156c8"),
     "form_structure.py": (53597, "803421cf4e748c5b9e0a0b85fcd31c343e209ca4e59acd9bbfd651b1e2aa3281"),
-    "tests/test_r63_form_validation_and_quick_update_contracts.py": (35740, "4b8dbdded2c632f07b00a5ced83191b019afc3931f60cd6e619408699ceedbad"),
+    "tests/test_r63_form_validation_and_quick_update_contracts.py": (36023, "1441032e9145556909ca252f0e4bc9d20507604ac0f1a5652b4ce3eba45b9f68"),
 }
 DAY = date(2026, 8, 26)
 SH = timezone(timedelta(hours=8))
