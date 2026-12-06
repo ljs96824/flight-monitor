@@ -232,7 +232,7 @@ SCOPE_HASHES = {
         "conditional_percentile": "d576bffac8979423f33e48d430f078949831ecb702f36142ff9332408919ef40",
         "_reason": "ad51173d29a9a9abdab4e6c989300620fcf5f7021d0ced3e1eec32f8170eaef0",
         "generate_signal_v2": "6d4b3aaf2a48af0be2053ca304ad2e891768d6ac6d98433f4ac1f0f7e29a7a76",
-        "make_domestic_tags": "c234314746db71bd73b8f6af73da8a7a7586441ffd0a05b5f67365bd1a1a6b48"
+        "make_domestic_tags": "ae54c64245e8a2678617e3c6094d7176792ab74a4ed40e18aad988f0732426a0"
     },
     "companion_constraints.py": {
         "_explicitly_false": "7f56c0b797f7a0a0dd5d390b4e7e9faa709e32426e45864e5e139d9cfdaf1d11",
@@ -311,16 +311,22 @@ class TestTrack1ComparableWindowPercentile(unittest.TestCase):
 class TestTrack2DomesticBaggageTagsAndCompanionRedeye(r61.baggage.ContractBase):
     def test_g04_make_domestic_tags_requires_boolean_true_baggage_for_clarity_and_family_tags(self):
         # The display has four slots: use a direct family itinerary and a connecting elder itinerary.
-        for carrier, override in (("OQ", {}), ("9C", {}), ("KN", {}), ("CA", {}), ("MU", {}),
-                                  *(("OQ", {"baggage": {"included": v}}) for v in (None, False, 1, "unknown"))):
-            shown = set()
-            for profile, stops in ((CHILD, 0), ({"passenger_profile": {"has_elderly": True}}, 1)):
-                f = domestic(carrier)
-                f["stops"] = stops
-                if override:
-                    f["fare_rules"] = override
-                shown.update(analyzer.make_domestic_tags(f, profile, lowest_price=500))
-            self.assertEqual(shown & BAG_TAGS, BAG_TAGS if carrier in ("CA", "MU") else set(), (carrier, override))
+        for carrier in ("OQ", "9C", "KN", "CA", "MU", "HO"):
+            self.assert_baggage_tags(carrier, {}, set())
+            for raw_flag in (None, False, 1, "unknown"):
+                self.assert_baggage_tags(carrier, {"baggage": {"included": raw_flag}}, set())
+            self.assert_baggage_tags(carrier, {"baggage": {"included": True, "checked_kg": 20},
+                                              "applicable_to_current_quote": True}, BAG_TAGS)
+
+    def assert_baggage_tags(self, carrier, override, expected):
+        shown = set()
+        for profile, stops in ((CHILD, 0), ({"passenger_profile": {"has_elderly": True}}, 1)):
+            f = domestic(carrier)
+            f["stops"] = stops
+            if override:
+                f["fare_rules"] = override
+            shown.update(analyzer.make_domestic_tags(f, profile, lowest_price=500))
+        self.assertEqual(shown & BAG_TAGS, expected, (carrier, override))
 
     def test_g05_derive_companion_constraints_ignores_blank_or_unset_allow_redeye_for_unlimited_time(self):
         base = {"departure_time_policy": "any", "time_preference": "unlimited"}

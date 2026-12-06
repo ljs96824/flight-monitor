@@ -43,6 +43,7 @@ from departure_guard import (
     UNKNOWN_NOTE as DEPARTURE_UNKNOWN_NOTE,
 )
 from analyzer import (
+    ABOVE_TARGET_EXECUTION_COPY,
     _baggage_payloads,
     _positive_baggage_number,
     evaluate_checked_baggage_eligibility,
@@ -70,6 +71,7 @@ from analyzer import (
     flight_itinerary_identity_key,
     generate_decision_summary,
     generate_trend_summary,
+    has_verified_free_checked_baggage,
     get_total_passengers,
     multi_window_analysis,
     price_position_description,
@@ -687,7 +689,13 @@ def _single_leg_comparison(flight, route_info=None, analysis_result=None):
 
 
 def _human_recommendation_text(flight: dict | None, route_info: dict | None = None, analysis_result: dict | None = None) -> str:
-    price, target = _single_leg_comparison(flight, route_info, analysis_result)
+    price, _ = _single_leg_comparison(flight, route_info, analysis_result)
+    target = _positive_action_amount(_preference_value(route_info, analysis_result, "target_price"))
+    max_p = _positive_action_amount(_preference_value(route_info, analysis_result, "max_budget"))
+    max_p = max_p or _positive_action_amount(_preference_value(route_info, analysis_result, "budget"))
+    if (((flight or {}).get("price_advice") or {}).get("level") == "above_target"
+            or (max_p is None and price and target and price > target * 1.05)):
+        return ABOVE_TARGET_EXECUTION_COPY
     if price and target and price <= target * 1.05:
         return f"支付页≤{_price_text(price * 1.05)}且票规可接受时，可购买前验证"
     return "点击购买页确认最终价格和票规后再判断"
@@ -1980,6 +1988,12 @@ def _execution_advice_lines(
             "✅ 操作建议：",
             f"若支付页最终价不超过{final_limit_text}，{baggage_clause}，建议购买。",
             f"若最终价超过{target_price_text}，建议保持本条航线监控。",
+        ])
+    elif grade == "B" and (flight.get("price_advice") or {}).get("level") == "above_target":
+        lines.extend([
+            "🔶 操作建议：",
+            ABOVE_TARGET_EXECUTION_COPY,
+            "若刚需出行，请先点击链接核实支付页最终价、托运行李和联程票规。",
         ])
     elif grade == "B":
         lines.extend([
@@ -3310,8 +3324,9 @@ def _combo_human_recommendation(combo: dict, route_info: dict) -> str:
     if combo.get("buy_condition"):
         return str(combo["buy_condition"])
     total = _to_float(combo.get("total_price"))
-    target = _to_float(route_info.get("target_price"))
-    max_budget = _to_float(route_info.get("max_budget") or route_info.get("budget"))
+    target = _positive_action_amount(route_info.get("target_price"))
+    max_budget = (_positive_action_amount(route_info.get("max_budget"))
+                  or _positive_action_amount(route_info.get("budget")))
     if total is None:
         return "建议等待 - 当前总价仍需确认"
     budget_scope = _normalize_payload_budget_scope(
@@ -5128,11 +5143,7 @@ def _hour_from_flight_time(value) -> int | None:
 
 
 def _flight_has_baggage_clarity(flight: dict) -> bool:
-    fare_rules = flight.get("fare_rules") or flight.get("fare_verification") or {}
-    baggage = (fare_rules or {}).get("baggage") or {}
-    if baggage:
-        return baggage.get("included") is not None or bool(baggage.get("note"))
-    return bool(flight.get("baggage") or flight.get("baggage_line"))
+    return has_verified_free_checked_baggage(flight)
 
 
 def _flight_has_refund_clarity(flight: dict) -> bool:
@@ -5211,13 +5222,16 @@ def _apply_passenger_friendly_to_plans(plans: list[dict], passenger_profile: dic
             tags.append("退改清晰")
         if direct:
             tags.append("低折腾")
-        retained_tags = [part for part in _tag_parts(item.get("tags")) if part not in _PASSENGER_FRIENDLY_TAGS]
+        suppressed = _PASSENGER_FRIENDLY_TAGS if baggage_clear else _PASSENGER_FRIENDLY_TAGS | {"家庭友好", "行李明确"}
+        retained_tags = [part for part in _tag_parts(item.get("tags")) if part not in suppressed]
         item["tags"] = _append_unique_tags(" | ".join(retained_tags), tags[:5])
-        if direct and daytime:
+        if direct and daytime and baggage_clear:
             item["friendly_reason"] = (
                 "白天直飞、行李和退改信息更清楚，适合老人/小孩同行；"
                 "系统已降低纯价格权重，优先执行稳定性。"
             )
+        elif direct and daytime:
+            item["friendly_reason"] = "白天直飞、少折腾；托运行李请核实支付页票规。"
         elif friendly_tag:
             item["friendly_reason"] = "直飞且行李信息明确，请核实出行时刻。"
         result.append(item)
@@ -6091,8 +6105,8 @@ def _payload_price_policy_decision(
     display = _to_float(display_price)
     transaction = _to_float(transaction_price)
     verify = _to_float(verify_price)
-    target = _to_float(target_price)
-    max_p = _to_float(max_price)
+    target = _positive_action_amount(target_price)
+    max_p = _positive_action_amount(max_price)
 
     is_over_budget = (
         bool(budget_decision.get("is_over_budget"))
@@ -6125,6 +6139,11 @@ def _payload_price_policy_decision(
             "reason": "搜索参考价已超过最高可接受价，不建议按当前价买入（你的设置）",
             "push_type_hint": None,
         }
+
+    above_target = (budget_decision.get("status") == "above_target" if isinstance(budget_decision, dict)
+                    else budget_decision is None and max_p is None)
+    if above_target and display is not None and target is not None and display > target * 1.05:
+        return {"conclusion": ABOVE_TARGET_EXECUTION_COPY, "reason": ABOVE_TARGET_EXECUTION_COPY, "push_type_hint": None}
 
     if transaction is not None and verify is not None and transaction <= verify:
         return {
@@ -12197,6 +12216,8 @@ def _action_panel_price_tier_lines(payload: dict, primary_plan: dict) -> list[st
 def _email_trigger_type(payload: dict) -> str:
     push_type = str(payload.get("push_type") or "")
     execution = payload.get("execution_advice") or {}
+    if execution.get("conclusion") == ABOVE_TARGET_EXECUTION_COPY:
+        return "高于理想区间 | 当前建议观望 | 以支付页为准"
     if "验证" in push_type or "验证" in str(execution.get("label") or "") or "验证" in str(payload.get("recommendation") or ""):
         return "低价线索 | 需验证 | 非直接购买"
     if "异常低价" in push_type or "进入低价" in push_type:
@@ -13014,8 +13035,9 @@ FULL_SERVICE_AIRLINE_CODES = {
     "FM",
     "GJ",
     "EU",
+    "HO",
 }
-LCC_AIRLINE_CODES = {"9C", "HO", "PN", "KN", "BK", "JD", "GS", "MM", "TR", "AK"}
+LCC_AIRLINE_CODES = {"9C", "PN", "KN", "BK", "JD", "GS", "MM", "TR", "AK"}
 
 
 def _plan_airline_codes(plan: dict) -> list[str]:

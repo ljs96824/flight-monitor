@@ -10,7 +10,6 @@ import re
 
 LCC_AIRLINES = {
     "9C": "春秋航空",
-    "HO": "吉祥航空",
     "PN": "西部航空",
     "KN": "中国联合航空",
     "BK": "奥凯航空",
@@ -21,6 +20,7 @@ LCC_AIRLINES = {
 FULL_SERVICE = {
     "CA": "国航",
     "MU": "东航",
+    "HO": "吉祥航空",
     "CZ": "南航",
     "HU": "海航",
     "MF": "厦航",

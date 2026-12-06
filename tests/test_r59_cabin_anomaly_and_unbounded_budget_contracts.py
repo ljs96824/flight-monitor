@@ -75,7 +75,7 @@ class TestTrack2UnboundedBudgetAndMaxBudgetPrecedence(unittest.TestCase):
     def test_g04_unbounded_max_budget_above_tolerance_returns_above_target_never_over_budget(self):
         for cap in (None, 0, -100, float("nan"), float("inf"), True):
             advice = checked(analyzer.price_tolerance_advice, 1350, 1000, 100, cap)
-            self.assertEqual((advice["level"], advice["label"]), ("above_target", "高于理想浮动区间，建议观望"))
+            self.assertEqual((advice["level"], advice["label"]), ("above_target", "方案可执行，价格高于理想区间，当前建议观望。"))
             self.assertIsNone(advice["max_budget"])
             budget = checked(analyzer.evaluate_purchase_budget, 1350, 1000, cap)
             self.assertIsNone(budget["max_budget"])
