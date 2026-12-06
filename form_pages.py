@@ -1332,6 +1332,39 @@ FORM_PAGE_TEMPLATE = r"""
           controls[0].value = value;
         }
       }
+      let syncedTeamAdults = '';
+      function syncBusinessTeamAdults(source) {
+        const teamInput = field('team_passenger_count');
+        const adultInput = field('adult_count');
+        if (!teamInput || !adultInput) return;
+        const businessTrip = [...(field('trip_natures')?.selectedOptions || [])].some(option =>
+          ['business', 'meeting', 'team_building', 'business_meeting', 'business_trip'].includes(option.value));
+        const business = selectedScenarios().includes('business') || businessTrip
+          || ['same_day_round_trip', 'invoice_context', 'invoice_needed', 'invoice_special_vat', 'invoice_cabin_limit']
+            .some(name => field(name)?.checked);
+        const pureAdult = ['child_count', 'elderly_count', 'infant_count']
+          .every(name => Number(scalar(name)) === 0);
+        if (pageMode !== 'full' || scalar('monitor_mode') !== 'precise' || !business || !pureAdult) {
+          syncedTeamAdults = '';
+          return;
+        }
+        const team = scalar('team_passenger_count');
+        const adult = scalar('adult_count');
+        const positive = value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
+        if (source === 'team' && positive(team) && (!adult || adult === '1' || adult === syncedTeamAdults)) {
+          adultInput.value = team;
+          syncedTeamAdults = team;
+          updateMixedCabinVisibility(false);
+        } else if (source === 'adult' && positive(adult) && team && team === syncedTeamAdults) {
+          teamInput.value = adult;
+          syncedTeamAdults = adult;
+          updateMixedCabinVisibility(false);
+        } else if (positive(team) && team === adult) {
+          syncedTeamAdults = team;
+        } else if (source === 'team' && !positive(team)) {
+          syncedTeamAdults = '';
+        }
+      }
       function updateMixedCabinVisibility(preserveInitial = false) {
         const arrangement = scalar('cabin_arrangement') || 'economy_all';
         const isMixed = arrangement === 'mixed';
@@ -1417,6 +1450,10 @@ FORM_PAGE_TEMPLATE = r"""
           updateMixedCabinVisibility(false);
         });
       });
+      ['input', 'change'].forEach(eventName => {
+        field('team_passenger_count')?.addEventListener(eventName, () => syncBusinessTeamAdults('team'));
+        field('adult_count')?.addEventListener(eventName, () => syncBusinessTeamAdults('adult'));
+      });
       form.addEventListener('input', scheduleSummary);
       form.addEventListener('change', scheduleSummary);
       ['round_trip', 'depart_date', 'return_date', 'same_day_round_trip', 'trip_natures', 'meeting_start', 'meeting_end']
@@ -1455,6 +1492,7 @@ FORM_PAGE_TEMPLATE = r"""
       updatePassengerProfile();
       updateEmailVisibility();
       updateTransferVisibility(true);
+      syncBusinessTeamAdults('initial');
       updateMixedCabinVisibility(true);
       scheduleSummary();
     })();

@@ -426,17 +426,92 @@ def _passengers_from_legacy_companions(companions: str) -> dict:
     return dict(mapping.get(companions, {}))
 
 
+def _declared_passenger_scenarios(subscription: dict) -> list[str]:
+    for layer in (subscription.get("soft_preferences") or {}, subscription.get("preferences") or {}, subscription):
+        for field in ("travel_scenarios", "travel_purposes", "travel_scenario"):
+            value = layer.get(field)
+            if isinstance(value, str):
+                value = value.split(",")
+            if isinstance(value, (list, tuple)):
+                items = [str(item).strip().lower() for item in value if item is not None and str(item).strip()]
+                if items:
+                    return items
+    return []
+
+
+def _stored_passenger_integer(value) -> int | None:
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+        return int(value.strip())
+    return None
+
+
+def resolve_team_passenger_counts(subscription: dict) -> tuple[int, int]:
+    """Return the stored and applicable team counts without inferring family composition."""
+    hard = subscription.get("hard_constraints") or {}
+    constraints = subscription.get("constraints") or {}
+    raw = next((layer["team_passenger_count"] for layer in (hard, constraints, subscription)
+                if layer.get("team_passenger_count") is not None
+                and str(layer["team_passenger_count"]).strip()), 0)
+    team = _stored_passenger_integer(raw)
+    if team is None or team < 0:
+        raise ValueError("团队人数必须是大于等于0的整数")
+    if not team or str(subscription.get("monitor_mode") or "").strip().lower() == "quick":
+        return team, 0
+
+    scenarios = _declared_passenger_scenarios(subscription)
+    if not scenarios or "business" in scenarios:
+        return team, team
+
+    layers = (hard, constraints, subscription.get("preferences") or {},
+              subscription.get("soft_preferences") or {}, subscription)
+    business_natures = {"business", "meeting", "team_building", "business_meeting", "business_trip"}
+    for layer in layers:
+        natures = layer.get("trip_natures") or layer.get("trip_nature") or ()
+        if isinstance(natures, str):
+            natures = natures.split(",")
+        if isinstance(natures, (list, tuple)) and any(
+            str(nature).strip().lower() in business_natures for nature in natures
+        ):
+            return team, team
+        for flag in ("same_day_round_trip", "invoice_needed", "invoice_special_vat",
+                     "invoice_cabin_limit", "invoice_context"):
+            if str(layer.get(flag)).strip().lower() in {"true", "1", "yes", "on"}:
+                return team, team
+    return team, 0
+
+
 def get_total_passengers(subscription: dict | None) -> tuple[int, dict | None]:
     """Return the canonical passenger total and optional category breakdown."""
     subscription = subscription or {}
     preferences = subscription.get("preferences") or {}
+    soft = subscription.get("soft_preferences") or {}
     basic = subscription.get("basic") or {}
-    passengers = _normalize_passengers(preferences.get("passengers"))
+    passengers = (
+        _normalize_passengers(preferences.get("passengers"))
+        or _normalize_passengers(soft.get("passengers"))
+        or _normalize_passengers(subscription.get("passengers"))
+    )
+    _, team = resolve_team_passenger_counts(subscription)
+    if team:
+        for layer in (basic, preferences, soft, subscription):
+            stored = _stored_passenger_integer(layer.get("passenger_count"))
+            if stored is not None and stored > 0 and stored not in (1, team):
+                raise ValueError("出行总人数与团队人数不一致")
+        if passengers and any(passengers[key] for key in ("child", "elderly", "infant")):
+            if sum(passengers.values()) != team:
+                raise ValueError("团队人数与乘客构成不一致：已填写儿童/老人/婴儿人数时，四类乘客合计必须等于团队人数")
+            return team, passengers
+        if passengers and passengers["adult"] not in (1, team):
+            raise ValueError("成人人数与团队人数不一致，请保持一致或清空团队人数")
+        return team, {"adult": team, "child": 0, "elderly": 0, "infant": 0}
     if passengers:
         return sum(passengers.values()), passengers
 
     count = _to_non_negative_int(
-        basic.get("passenger_count") or preferences.get("passenger_count"),
+        basic.get("passenger_count") or preferences.get("passenger_count")
+        or soft.get("passenger_count") or subscription.get("passenger_count"),
         1,
     )
     if count > 1:
@@ -445,6 +520,8 @@ def get_total_passengers(subscription: dict | None) -> tuple[int, dict | None]:
     legacy = (
         preferences.get("travelers")
         or preferences.get("companions")
+        or soft.get("companions")
+        or soft.get("travelers")
         or subscription.get("companions")
     )
     legacy_passengers = _passengers_from_legacy_companions(legacy)
@@ -3950,6 +4027,10 @@ def migrate_old_subscription(subscription: dict) -> dict:
     constraints = dict(sub.get("constraints") or {})
     preferences = dict(sub.get("preferences") or {})
     advanced = dict(sub.get("advanced_rules") or {})
+    stored_team, team = resolve_team_passenger_counts(sub)
+    passenger_count, passengers = get_total_passengers(sub)
+    if team and not str(sub.get("monitor_mode") or "").strip():
+        sub["monitor_mode"] = "precise"
 
     if not basic:
         basic = {
@@ -4027,24 +4108,41 @@ def migrate_old_subscription(subscription: dict) -> dict:
             "travel_type": soft.get("trip_type") or sub.get("trip_type", "tourism"),
         }
 
-    passengers = (
-        _normalize_passengers(preferences.get("passengers"))
-        or _normalize_passengers(soft.get("passengers"))
-        or _normalize_passengers(sub.get("passengers"))
-    )
-    passenger_count = _to_non_negative_int(
-        basic.get("passenger_count")
-        or preferences.get("passenger_count")
-        or soft.get("passenger_count")
-        or sub.get("passenger_count"),
-        0,
-    )
-    if passengers:
-        passenger_count = sum(passengers.values())
-        preferences["passengers"] = passengers
-    if passenger_count > 0:
-        basic["passenger_count"] = passenger_count
-        preferences["passenger_count"] = passenger_count
+    if team and not _declared_passenger_scenarios(sub):
+        preferences["travel_scenarios"] = ["business"]
+        preferences["travel_scenario"] = "business"
+    basic["passenger_count"] = passenger_count
+    for layer in (preferences, soft):
+        layer["passenger_count"] = passenger_count
+        layer["passengers"] = passengers.copy()
+    if "passenger_count" in sub:
+        sub["passenger_count"] = passenger_count
+    if "passengers" in sub:
+        sub["passengers"] = passengers.copy()
+    companions = _infer_travelers_from_passengers(passengers)
+    if companions != "solo":
+        for layer, key in ((preferences, "travelers"), (soft, "companions"),
+                           (soft, "travelers"), (sub, "companions")):
+            if layer.get(key) in (None, "", "solo"):
+                layer[key] = companions
+
+    if stored_team and not team:
+        for layer in (constraints, hard):
+            if "team_passenger_count" in layer:
+                layer["team_passenger_count"] = None
+
+    arrangement = str(hard.get("cabin_arrangement") or constraints.get("cabin_arrangement") or "").strip()
+    seat_keys = ("business_seats", "economy_seats")
+    has_seats = any(key in layer for layer in (hard, constraints) for key in seat_keys)
+    if arrangement == "business_all" or arrangement == "economy_all" and (has_seats or team):
+        seats = ((passenger_count, 0) if arrangement == "business_all" else (0, passenger_count))
+        for layer in (constraints, hard):
+            layer.update(zip(seat_keys, seats))
+    elif arrangement == "mixed" and not find_explicit_cabin_allocation(sub, hard, constraints, preferences, soft):
+        seat_total = sum(_to_non_negative_int(hard.get(key) if hard.get(key) is not None else constraints.get(key))
+                         for key in seat_keys)
+        if seat_total > 0 and seat_total != passenger_count:
+            raise ValueError("混舱座位合计必须等于出行总人数")
 
     if not advanced:
         advanced = {

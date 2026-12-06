@@ -667,8 +667,15 @@ def _who_summary(values) -> str:
         ("elderly_count", "老人"),
         ("infant_count", "婴儿"),
     )
+    counts = {field: _int(values, field) for field, _ in labels}
+    team = _int(values, "team_passenger_count")
+    if (team > 0 and counts["adult_count"] in (0, 1, team)
+            and not any(counts[key] for key in ("child_count", "elderly_count", "infant_count"))
+            and any(rule["id"] == "business_context" and _visibility_rule_matches(values, rule)
+                    for rule in VISIBILITY_RULES)):
+        counts["adult_count"] = team
     for field, label in labels:
-        count = _int(values, field)
+        count = counts[field]
         if count:
             parts.append(f"{count}{label}")
     if not parts:
@@ -1060,6 +1067,14 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
         basic.get("passenger_count"),
         default=sum(int(value or 0) for value in passengers.values()) or 1,
     )
+    companions = _first_defined(soft.get("companions"), data.get("companions"), default="solo")
+    from analyzer import get_total_passengers, resolve_team_passenger_counts
+
+    _, team = resolve_team_passenger_counts(data)
+    if team:
+        passenger_count, passengers = get_total_passengers(data)
+        if passenger_count > 1 and not any(passengers[key] for key in ("child", "elderly", "infant")):
+            companions = "multiple"
     scenarios = (
         soft.get("travel_scenarios")
         or preferences.get("travel_scenarios")
@@ -1077,7 +1092,7 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
             "elderly_count": int(passengers.get("elderly") or 0),
             "infant_count": int(passengers.get("infant") or 0),
             "travel_scenario": list(scenarios),
-            "companions": _first_defined(soft.get("companions"), data.get("companions"), default="solo"),
+            "companions": companions,
             "companion_constraints": list(soft.get("companion_constraints") or preferences.get("companion_constraints") or []),
             "child_type": _first_defined(soft.get("child_type"), preferences.get("child_type"), default=""),
             "elderly_condition": _first_defined(soft.get("elderly_condition"), preferences.get("elderly_condition"), default=""),
@@ -1218,7 +1233,7 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
             "pre_meeting_buffer_min": _first_defined(hard.get("pre_meeting_buffer_min"), constraints.get("pre_meeting_buffer_min")),
             "post_meeting_buffer_min": _first_defined(hard.get("post_meeting_buffer_min"), constraints.get("post_meeting_buffer_min")),
             "custom_redundancy_min": _first_defined(hard.get("custom_redundancy_min"), constraints.get("custom_redundancy_min")),
-            "team_passenger_count": _first_defined(hard.get("team_passenger_count"), constraints.get("team_passenger_count")),
+            "team_passenger_count": team or None,
             "team_date_flexibility": _first_defined(hard.get("team_date_flexibility"), constraints.get("team_date_flexibility"), default="fixed"),
             "same_flight_required": "true" if bool(_first_defined(hard.get("same_flight_required"), constraints.get("same_flight_required"), default=False)) else "false",
             "cabin_arrangement": _first_defined(hard.get("cabin_arrangement"), constraints.get("cabin_arrangement"), default="economy_all"),

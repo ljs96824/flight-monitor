@@ -177,14 +177,14 @@ SCOPE_HASHES = {
         "_parse_iso_calendar_date": "301094a3ba1b8d1c01e7b92b3ecaa6bc7e73e88fa3e7c93028eea72e54879220",
         "precise_window": "17ee3c198fb793e8b30411a2301fa8fe730f37e807aa6a6bcefd54c39d96ea28",
         "early_morning_allowed_from_windows": "f58594db04926544b83c0b0eedce4dee1e31a9b0cd45d0bc2521720bbc98f81c",
-        "build_subscription": "dc201332a4270d1ce38060c83ae5a992897352f504bd3d3a2bafa0678f67079f",
+        "build_subscription": "0b009f841501b53629a0ffa9380cc2cd8c1a5807d29aeab5dccc5988bc4a30e8",
         "quick_update_subscription": "84a39f85a119063e6ba76914d71d21205586271c9b7ac20bf6f168b4174c10a1"
     },
     "form_structure.py": {
         "_resolve_form_origin": "d8a980fe266ee032553cd387c30a9f78306fc0d7d315c03421ee397df26280b3",
         "_route_summary": "39164ccfd5c846a62a2cf3060fed94e5e8dcef9f00ee750d3dd31f03f4be40bc",
         "_short_transfer_value": "662f836b02e44eedee9956ccc4e046da1cb414ebc921adb8800660905b01cccc",
-        "subscription_to_form_values": "9d96d1929da070715dfe7d93f71b11a9b898bbef2bb007f39c148caa910ad718"
+        "subscription_to_form_values": "431d1b2ecaa68bd1ec2843135fd6b4267aa178147ce52b22759fec8ea9255c8f"
     }
 }
 
@@ -477,7 +477,7 @@ class TestTrack4Guards(unittest.TestCase):
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         files["price_estimator.py"] = (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f")
         files["project_time.py"] = (474, "075b6a553e6208c657c2281b8ba36ee8b22402c4489f11e6c70253413bca25d5")
-        files["analyzer.py"] = (566548, "ef433b9fab7bd24426f4335c76b3d7573e6cea78094a74135ebed45decac4a2a")
+        files["analyzer.py"] = (571977, "67b97ee0f1144175f83abadae1f886102a4f001d0410a7744726ad2c1412db88")
         files["companion_constraints.py"] = (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b")
         self.assertEqual(len(files), 27)
         for path, expected in files.items():

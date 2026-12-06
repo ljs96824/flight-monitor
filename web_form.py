@@ -2012,20 +2012,7 @@ def build_subscription(form) -> dict:
     quick_passenger_count = parse_strict_non_negative_int(
         form.get("passenger_count"), 1, minimum=1, label="出行人数"
     )
-    if monitor_mode == "precise":
-        if not any(precise_passengers.values()):
-            if any(form.get(k) is not None and str(form.get(k)).strip() for k in (
-                "adult_count", "passenger_adult", "child_count", "passenger_child",
-                "elderly_count", "passenger_elderly", "infant_count", "passenger_infant",
-            )):
-                raise ValueError("乘客总人数必须至少为1")
-            precise_passengers["adult"] = quick_passenger_count
-        passenger_count = sum(precise_passengers.values())
-        travel_scenarios = form.getlist("travel_scenario")
-    else:
-        passenger_count = quick_passenger_count
-        precise_passengers = {"adult": passenger_count, "child": 0, "elderly": 0, "infant": 0}
-        travel_scenarios = form.getlist("travel_scenario")
+    travel_scenarios = form.getlist("travel_scenario")
     if not travel_scenarios:
         legacy_scenario = form.get("travel_scenario", "personal")
         if isinstance(legacy_scenario, list):
@@ -2057,16 +2044,6 @@ def build_subscription(form) -> dict:
         transport_mode = ""
         transport_margin_mode = "standard"
         redundancy_min = 25
-    if precise_passengers.get("child") and precise_passengers.get("elderly"):
-        companions = "with_elderly_child"
-    elif precise_passengers.get("child"):
-        companions = "with_child"
-    elif precise_passengers.get("elderly"):
-        companions = "with_elderly"
-    elif passenger_count > 1:
-        companions = "multiple"
-    else:
-        companions = form.get("companions", "solo")
     explicit_companion_constraints = form.getlist("companion_constraints")
     elderly_condition = form.get("elderly_condition", "normal").strip()
     child_type = form.get("child_type", "").strip()
@@ -2188,8 +2165,43 @@ def build_subscription(form) -> dict:
             raise ValueError("返程日期不能早于出发日期")
     raw_team_passenger_count = parse_strict_non_negative_int(form.get("team_passenger_count"), label="团队人数")
     team_passenger_count = raw_team_passenger_count if business_context else 0
-    if business_context and team_passenger_count > 0:
-        passenger_count = team_passenger_count
+    if monitor_mode != "precise":
+        precise_passengers = {"adult": quick_passenger_count, "child": 0, "elderly": 0, "infant": 0}
+    elif team_passenger_count:
+        adult = precise_passengers["adult"]
+        non_adult = sum(precise_passengers[key] for key in ("child", "elderly", "infant"))
+        adult_supplied = any(form.get(key) is not None and str(form.get(key)).strip()
+                             for key in ("adult_count", "passenger_adult"))
+        if non_adult:
+            if adult + non_adult != team_passenger_count:
+                raise ValueError("团队人数与乘客构成不一致：已填写儿童/老人/婴儿人数时，四类乘客合计必须等于团队人数")
+        elif adult == 0 and adult_supplied:
+            raise ValueError("乘客总人数必须至少为1")
+        elif adult not in (0, 1, team_passenger_count):
+            raise ValueError("成人人数与团队人数不一致，请保持一致或清空团队人数")
+        else:
+            precise_passengers["adult"] = team_passenger_count
+    elif not any(precise_passengers.values()):
+        if any(form.get(key) is not None and str(form.get(key)).strip() for key in (
+            "adult_count", "passenger_adult", "child_count", "passenger_child",
+            "elderly_count", "passenger_elderly", "infant_count", "passenger_infant",
+        )):
+            raise ValueError("乘客总人数必须至少为1")
+        precise_passengers["adult"] = quick_passenger_count
+
+    passenger_count = sum(precise_passengers.values())
+    with_child = precise_passengers["child"] > 0 or precise_passengers["infant"] > 0
+    with_elderly = precise_passengers["elderly"] > 0
+    if with_child and with_elderly:
+        companions = "with_elderly_child"
+    elif with_child:
+        companions = "with_child"
+    elif with_elderly:
+        companions = "with_elderly"
+    elif passenger_count > 1:
+        companions = "multiple"
+    else:
+        companions = form.get("companions", "solo")
     cabin_arrangement = form.get("cabin_arrangement", "economy_all").strip() or "economy_all"
     cabin_policy = form.get("cabin_policy", "economy_only").strip() or "economy_only"
     user_level = form.get("user_level", "staff").strip() or "staff"
@@ -2217,12 +2229,11 @@ def build_subscription(form) -> dict:
             cabin_allocation = allocation_result["allocation"]
             business_seats = allocation_result["business_seats"]
             economy_seats = allocation_result["economy_seats"]
-            passenger_count = business_seats + economy_seats
             cabin_policy = "business_allowed"
             budget_scope = max_budget_scope = target_price_scope = "all"
         elif business_seats + economy_seats > 0:
-            # 旧版存量仅有两舱总人数，无法无损反推出各乘客类型，继续原样保存。
-            passenger_count = business_seats + economy_seats
+            if business_seats + economy_seats != passenger_count:
+                raise ValueError("混舱座位合计必须等于出行总人数")
         else:
             raise ValueError("混舱分配尚未填写，请为每类乘客选择商务舱或经济舱")
     team_date_flexibility = form.get("team_date_flexibility", "fixed").strip() or "fixed"
@@ -2403,6 +2414,7 @@ def build_subscription(form) -> dict:
         "lcc_policy": lcc_policy,
         "same_day_round_trip": same_day_round_trip,
         "passenger_count": passenger_count,
+        "companions": companions,
         **({"cabin_allocation": cabin_allocation} if explicit_cabin_allocation else {}),
         **(
             {
