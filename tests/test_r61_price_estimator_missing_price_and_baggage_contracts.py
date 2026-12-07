@@ -237,7 +237,7 @@ class TestTrack4Guards(unittest.TestCase):
         files = {**r55.PROTECTED_FILES,
                  "main.py": (178961, "ec8bb6c65fcaa374e9c52ff7753bf8425d88d0eb46fc826464f2b6928b0c9cb3"),
                  "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
-                 "notifier.py": (666818, "084e07e61ca3e407b84d316137cd30355a8b58bf6af5a51597f83b0a400cb9ed")}
+                 "notifier.py": (670380, "47589cc9b33b06c63b4d5d36fc194b57c62a8479fe11e21a1c29c461dac5458e")}
         files.update(r58.EXTRA)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         for path, expected in files.items():

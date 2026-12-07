@@ -9432,7 +9432,7 @@ def _no_primary_cause_key(text: str | None) -> str:
     return ""
 
 
-def _no_primary_reason(payload: dict) -> str:
+def _raw_no_primary_reason(payload: dict) -> str:
     diagnosis = payload.get("no_primary_diagnosis") or {}
     if not isinstance(diagnosis, dict):
         diagnosis = {}
@@ -9453,6 +9453,19 @@ def _no_primary_reason(payload: dict) -> str:
     return "当前约束或数据条件下没有可推荐的可执行航班"
 
 
+def _no_primary_reason(payload: dict) -> str:
+    raw = _raw_no_primary_reason(payload)
+    diagnosis = payload.get("no_primary_diagnosis")
+    cause = diagnosis.get("primary_cause") if isinstance(diagnosis, dict) else None
+    if (
+        _no_primary_cause_key(raw) == "budget"
+        or str(cause or "").lower() == "budget"
+        or "预算" in raw
+    ) and _has_candidate_budget_contradiction(payload):
+        return "预算判断不可用（候选价格与预算口径冲突，请核对监控设置与支付页价格）"
+    return raw
+
+
 def _same_day_note_for_no_primary(payload: dict, headline: str | None = None) -> str:
     note = str(payload.get("same_day_no_feasible_note") or "").strip()
     if not note:
@@ -9460,6 +9473,8 @@ def _same_day_note_for_no_primary(payload: dict, headline: str | None = None) ->
     headline = str(headline or _no_primary_reason(payload) or "").strip()
     headline_cause = _no_primary_cause_key(headline)
     note_cause = _no_primary_cause_key(note)
+    if note_cause == "budget" and _has_candidate_budget_contradiction(payload):
+        return ""
     if headline_cause and note_cause and headline_cause != note_cause:
         print(
             "[无方案主因告警] 推送主因与当天往返提示不一致,已跳过当天往返提示: "
@@ -9476,6 +9491,10 @@ def _no_primary_max_bottleneck_text(payload: dict) -> str:
     if not max_bottleneck:
         return ""
     label = str(max_bottleneck.get("label") or "当前约束").strip()
+    if (
+        max_bottleneck.get("key") == "budget" or "预算" in label
+    ) and _has_candidate_budget_contradiction(payload):
+        return "最大卡点:预算判断不可用"
     pool_scope = str(max_bottleneck.get("pool_scope") or "双向候选池").strip()
     scoped_label = f"{label}({pool_scope})"
     count = max_bottleneck.get("count")
@@ -9552,7 +9571,7 @@ def _no_primary_next_step_text(payload: dict) -> str:
         loosen.append("直飞")
     if reason_counts.get("meeting"):
         loosen.append("会议时间")
-    if reason_counts.get("budget"):
+    if reason_counts.get("budget") and not _has_candidate_budget_contradiction(payload):
         loosen.append("预算")
     loosen_text = "/".join(loosen) if loosen else "当前硬约束"
     return (
@@ -9577,28 +9596,82 @@ def _candidate_summary_reason(summary: dict) -> str:
     return raw
 
 
-def _candidate_price_summary_text(payload: dict) -> str:
-    summary = payload.get("candidate_price_summary") or {}
+def _assert_candidate_scopes(scope, max_scope) -> None:
+    if not scope:
+        return
+    for value in (scope, max_scope):
+        if value:
+            try:
+                caliber_label(value)
+            except (KeyError, ValueError, TypeError) as exc:
+                raise AssertionError(f"未知价格口径: {value!r}") from exc
+    if max_scope:
+        assert_same_caliber(scope, max_scope)
+
+
+def assert_candidate_budget_summary_consistent(summary: dict) -> bool:
+    """Reject unsupported budget claims before turning them into copy."""
+    if not isinstance(summary, dict):
+        summary = {}
     lowest = _to_float(summary.get("lowest"))
-    count = int(summary.get("count") or 0)
-    if lowest is None or count <= 0:
-        return ""
+    if lowest is None:
+        return True
+    try:
+        count = int(summary.get("count") or 0)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise AssertionError("候选价格计数不可用") from exc
+    if count <= 0:
+        return True
     reason = _candidate_summary_reason(summary)
     scope = summary.get("price_scope") or summary.get("scope")
-    max_budget = _to_float(summary.get("max_budget"))
+    raw_budget = summary.get("max_budget")
+    max_budget = None if isinstance(raw_budget, bool) else _to_float(raw_budget)
     max_scope = summary.get("max_budget_scope") or scope
-    if scope and max_scope:
-        assert_same_caliber(scope, max_scope)
+    _assert_candidate_scopes(scope, max_scope)
     if (
         str(summary.get("primary_cause") or "").lower() == "budget"
         or "预算" in reason
-    ) and max_budget is not None:
-        if lowest < max_budget:
+    ):
+        if max_budget is None or max_budget <= 0:
+            raise AssertionError("预算主因口径矛盾: 未配置有效最高预算, 但文案仍判定超预算")
+        if lowest <= max_budget:
             raise AssertionError(
                 "预算主因口径矛盾: "
-                f"候选最低{_price_text(lowest)}低于预算{_price_text(max_budget)}, "
+                f"候选最低{_price_text(lowest)}不高于预算{_price_text(max_budget)}, "
                 "但文案仍判定超预算"
             )
+    return True
+
+
+def _has_candidate_budget_contradiction(payload: dict) -> bool:
+    try:
+        assert_candidate_budget_summary_consistent(payload.get("candidate_price_summary"))
+    except AssertionError:
+        return True
+    return False
+
+
+def _candidate_price_summary_text(payload: dict) -> str:
+    summary = payload.get("candidate_price_summary")
+    if not isinstance(summary, dict):
+        return ""
+    lowest = _to_float(summary.get("lowest"))
+    if lowest is None:
+        return ""
+    scope = summary.get("price_scope") or summary.get("scope")
+    try:
+        assert_candidate_budget_summary_consistent(summary)
+    except AssertionError as exc:
+        safe_log(f"[预算口径降级] {exc}")
+        reason = "预算判断不可用"
+        try:
+            _assert_candidate_scopes(scope, summary.get("max_budget_scope") or scope)
+        except AssertionError:
+            scope = None
+    else:
+        if int(summary.get("count") or 0) <= 0:
+            return ""
+        reason = _candidate_summary_reason(summary)
     if scope:
         passengers = summary.get("passengers") or payload.get("passengers") or payload.get("passenger_pricing_breakdown") or {}
         route_type = summary.get("route_type") or payload.get("route_type")
@@ -13388,6 +13461,15 @@ def _email_source_body(payload: dict) -> str:
         )
     rows.append(f"<div style='margin-top:8px;color:#666;font-size:12px;'>采集时间:{html.escape(_payload_freshness_text(payload))}</div>")
     rows.append("<div style='color:#666;font-size:12px;'>说明:技术明细见网页详情页,价格以平台支付页为准。</div>")
+    # Recommended emails omit routine quota details, but disclose display faults.
+    if (
+        _RENDER_LOG_CHANNEL.get() == "邮件"
+        and _has_primary_plans(payload)
+        and not _data_incomplete_state(payload)
+    ):
+        quota_text = _quota_overview_text()
+        if quota_text == _QUOTA_DISPLAY_UNAVAILABLE:
+            rows.append(f"<div>{html.escape(quota_text)}</div>")
     return "".join(rows)
 
 
@@ -13437,43 +13519,49 @@ def _detail_technical_source_body(payload: dict) -> str:
     )
 
 
+_QUOTA_DISPLAY_UNAVAILABLE = "配额总览:展示不可用(不得据此恢复配额)"
+
+
 def _quota_overview_text() -> str:
     """只读现有台账；与轮末日志共用同一格式函数。"""
-    from api_usage import (
-        DEFAULT_USAGE_PATH,
-        UsageLedgerReadError,
-        format_quota_overview,
-        load_usage_strict,
-    )
-    from collection_plan import load_collection_settings
-
-    from config_loader import (
-        DEFAULT_CONFIG_PATH,
-        RUNTIME_CONFIG_PATH,
-        RuntimeConfigError,
-    )
-
     try:
-        settings = load_collection_settings(
+        from api_usage import (
+            DEFAULT_USAGE_PATH,
+            UsageLedgerReadError,
+            format_quota_overview,
+            load_usage_strict,
+        )
+        from collection_plan import load_collection_settings
+
+        from config_loader import (
             DEFAULT_CONFIG_PATH,
-            runtime_path=RUNTIME_CONFIG_PATH,
-            require_runtime=True,
+            RUNTIME_CONFIG_PATH,
+            RuntimeConfigError,
         )
-    except RuntimeConfigError as exc:
-        safe_log(
-            f"[配额总览] 运行配置不可用,禁止真实API "
-            f"原因={type(exc).__name__}:{exc}"
-        )
-        return "配额总览:运行配置不可用(禁止真实API)"
-    try:
-        usage = load_usage_strict(DEFAULT_USAGE_PATH)
-    except UsageLedgerReadError as exc:
-        safe_log(f"[配额台账] 展示不可用 原因={exc}")
-        return "配额总览:台账不可用(不得据此恢复配额)"
-    return format_quota_overview(
-        usage,
-        settings.get("source_quota_budget") or {},
-    )
+
+        try:
+            settings = load_collection_settings(
+                DEFAULT_CONFIG_PATH,
+                runtime_path=RUNTIME_CONFIG_PATH,
+                require_runtime=True,
+            )
+            usage = load_usage_strict(DEFAULT_USAGE_PATH)
+            return format_quota_overview(
+                usage,
+                settings.get("source_quota_budget") or {},
+            )
+        except RuntimeConfigError as exc:
+            safe_log(
+                f"[配额总览] 运行配置不可用,禁止真实API "
+                f"原因={type(exc).__name__}:{exc}"
+            )
+            return "配额总览:运行配置不可用(禁止真实API)"
+        except UsageLedgerReadError as exc:
+            safe_log(f"[配额台账] 展示不可用 原因={exc}")
+            return "配额总览:台账不可用(不得据此恢复配额)"
+    except Exception as exc:
+        safe_log(f"[配额总览] 展示不可用 原因={type(exc).__name__}:{exc}")
+        return _QUOTA_DISPLAY_UNAVAILABLE
 
 def _provenance_value_text(stat_key: str, value) -> str:
     if isinstance(value, dict):
