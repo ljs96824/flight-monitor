@@ -236,8 +236,8 @@ class TestTrack4Guards(unittest.TestCase):
     def test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact(self):
         files = {**r55.PROTECTED_FILES,
                  "main.py": (178961, "ec8bb6c65fcaa374e9c52ff7753bf8425d88d0eb46fc826464f2b6928b0c9cb3"),
-                 "domestic_fare_rules.py": (8262, "e08504195c70fc3806fe29f6d9aae2505673aaa67e8f446fc9e037a8bbe2539e"),
-                 "notifier.py": (665266, "b3d1c0d57dd9a86dbdbcc05736b486b474db15bc7ef18a6c74b7bb1c302c4bbe")}
+                 "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
+                 "notifier.py": (666818, "084e07e61ca3e407b84d316137cd30355a8b58bf6af5a51597f83b0a400cb9ed")}
         files.update(r58.EXTRA)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         for path, expected in files.items():

@@ -194,11 +194,11 @@ class TestTrack4Guards(unittest.TestCase):
         for path, _ in EXTRA_SCOPES:
             src = (ROOT/path).read_text(encoding="utf-8")
             self.assertEqual(len(src)-len(src.rstrip("\n")), 1)
-        self.assertEqual(fares.LCC_AIRLINES, {"9C": "春秋航空", "HO": "吉祥航空", "PN": "西部航空",
+        self.assertEqual(fares.LCC_AIRLINES, {"9C": "春秋航空", "PN": "西部航空",
                          "KN": "中国联合航空", "BK": "奥凯航空", "JD": "首都航空", "GS": "天津航空"})
         self.assertEqual(fares.FULL_SERVICE, {"CA": "国航", "MU": "东航", "CZ": "南航", "HU": "海航",
                          "MF": "厦航", "ZH": "深航", "SC": "山航", "3U": "川航", "FM": "上航",
-                         "GJ": "长龙", "EU": "成都航空"})
+                         "GJ": "长龙", "EU": "成都航空", "HO": "吉祥航空"})
         for route, child, note in (("domestic", .5, "儿童票按国内常规5折估算,婴儿票按国内常规1折估算,实际以支付页为准"),
                                    ("international", .75, "儿童票按国际航线常见约75折估算,婴儿票按约1折估算,实际以支付页为准")):
             self.assertEqual(prices.PASSENGER_FARE_RATES[route],

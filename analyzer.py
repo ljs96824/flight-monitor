@@ -6843,6 +6843,18 @@ def evaluate_checked_baggage_eligibility(flight: dict, *, passengers=None, route
     return _pending_baggage("paid_fee_scope_unknown" if has_spec or numeric_raw else "paid_fee_unknown")
 
 
+def has_verified_free_checked_baggage(flight: dict) -> bool:
+    """Use the purchase eligibility gate for baggage claims on display cards."""
+    if not isinstance(flight, dict) or flight.get("pending_baggage_confirmation"):
+        return False
+    eligibility = flight.get("checked_baggage_eligibility")
+    if not eligibility:
+        eligibility = evaluate_checked_baggage_eligibility(flight)
+    return (eligibility.get("state") == "included_in_fare"
+            and _has_free_checked_baggage(flight)
+            and check_baggage_evidence_applicability(flight)[0])
+
+
 def _scoped_offer_price(flight, preferences, scope, *, round_trip=False, return_flight=None):
     price = price_in_scope(flight.get("price"), preferences.get("passengers"), scope=scope,
                            route_type=preferences.get("route_type"), round_trip=round_trip,
@@ -7241,6 +7253,17 @@ def _ensure_domestic_fare_rules(flight: dict) -> dict:
     from sources.fare_rules import standardize_domestic_fare_rules
 
     fare_rules = standardize_domestic_fare_rules(flight)
+    quote_id = flight.get("quote_offer_id") or flight.get("offer_id")
+    quote_matched = any(
+        node.get("baggage_offer_matched") is True
+        or node.get("applicable_to_current_quote") is True
+        or node.get("baggage_applicability") == "quote_matched"
+        or (quote_id and node.get("baggage_offer_id") == quote_id)
+        for node in _baggage_payloads(flight)
+    )
+    # Do not attach inferred rules over verified current-quote baggage evidence.
+    if quote_matched and has_verified_free_checked_baggage(flight):
+        return flight.get("fare_rules") or fare_rules
     flight["fare_rules"] = fare_rules
     return fare_rules
 
@@ -7545,7 +7568,7 @@ def verify_fare_rules(flight, hard_constraints):
 
 
 def make_domestic_tags(flight, profile, lowest_price=None):
-    if not _is_domestic_flight(flight):
+    if not isinstance(flight, dict) or not _is_domestic_flight(flight):
         return []
 
     from domestic_fare_rules import FULL_SERVICE, LCC_AIRLINES
@@ -7558,7 +7581,7 @@ def make_domestic_tags(flight, profile, lowest_price=None):
     dep_hour = _first_departure_hour(flight)
     fare_rules = flight.get("fare_rules") or _ensure_domestic_fare_rules(flight)
     refund_level = (fare_rules.get("refund") or {}).get("level")
-    has_confirmed_baggage = ((fare_rules or {}).get("baggage") or {}).get("included") is True
+    has_confirmed_baggage = has_verified_free_checked_baggage(flight)
     price = _to_float(flight.get("price"))
 
     if price is not None and (lowest_price is None or price <= float(lowest_price) * 1.03):
@@ -7600,6 +7623,8 @@ def make_domestic_tags(flight, profile, lowest_price=None):
         scenario_priority.extend(["商务友好", "低风险", "时间最优"])
     if profile.get("comfort") == "high" or profile.get("risk_averse") == "high":
         scenario_priority.extend(["亲子友好", "老人友好", "低折腾", "直飞优先", "家庭友好", "少折腾", "低风险", "行李明确"])
+    if has_confirmed_baggage and passenger_profile.get("has_child"):
+        scenario_priority[:0] = ["亲子友好", "家庭友好", "行李明确"]
 
     ordered = []
     for tag in scenario_priority + tags:
@@ -7745,6 +7770,9 @@ def calc_execution_risk(flight):
     return flight["execution_risk"]
 
 
+ABOVE_TARGET_EXECUTION_COPY = "方案可执行，价格高于理想区间，当前建议观望。"
+
+
 def calc_execution_grade(flight: dict, hard_constraints=None) -> dict:
     """Calculate whether a shown option is actionable enough to execute."""
     hard_constraints = hard_constraints or {}
@@ -7771,7 +7799,7 @@ def calc_execution_grade(flight: dict, hard_constraints=None) -> dict:
         if risk.get("level") == "high" or fare.get("level") == "mismatch":
             grade, grade_label = "C", "C级 - 仅供参考"
         else:
-            grade, grade_label = "B", "B级 - 建议确认后购买"
+            grade, grade_label = "B", f"B级 - {ABOVE_TARGET_EXECUTION_COPY}"
     elif risk.get("level") == "low" and price_advice.get("level") in {"below_target", "within_tolerance"}:
         grade = "A"
         grade_label = "A级 - 强烈建议"
@@ -7918,6 +7946,8 @@ def generate_decision_summary(
         price_judgment = "接近理想价"
     elif max_b and lowest <= max_b:
         price_judgment = "在预算内但高于理想价"
+    elif max_b is None and target:
+        price_judgment = "高于理想区间"
     else:
         price_judgment = "需要结合历史价格判断"
 
@@ -7934,6 +7964,8 @@ def generate_decision_summary(
         conclusion = "可以购买前验证"
     elif "预算内" in price_judgment:
         conclusion = "可以观察"
+    elif price_judgment == "高于理想区间":
+        conclusion = ABOVE_TARGET_EXECUTION_COPY
     else:
         conclusion = "建议等待"
 
@@ -8939,8 +8971,8 @@ def build_execution_advice(
     display = _to_float(display_price)
     transaction = _to_float(transaction_price)
     verify = _to_float(verify_price)
-    target = _to_float(target_price)
-    max_p = _to_float(max_price)
+    target = _finite_positive_amount(target_price)
+    max_p = _finite_positive_amount(max_price)
     push_type_text = str(push_type or "")
     budget_decision = budget_decision or evaluate_purchase_budget(
         display,
@@ -8956,6 +8988,15 @@ def build_execution_advice(
             "conclusion": f"当前搜索价¥{display:,.0f}已超过你的最高可接受价¥{max_p:,.0f}，不满足购买条件，建议继续监控",
             "summary": "搜索参考价已超过最高可接受价，不建议按当前价买入（你的设置）",
             "condition": f"支付页最终价≤¥{max_p:,.0f}，且含托运行李",
+        }
+
+    if (budget_decision.get("status") == "above_target" and display is not None
+            and target is not None and display > target * 1.05):
+        return {
+            "label": "当前建议观望",
+            "conclusion": ABOVE_TARGET_EXECUTION_COPY,
+            "summary": ABOVE_TARGET_EXECUTION_COPY,
+            "condition": f"理想入手价≤¥{target:,.0f}（刚需出行请先核实支付页最终价、托运行李与票规）",
         }
 
     if "涨价风险" in push_type_text and display is not None:
@@ -10346,7 +10387,7 @@ def price_tolerance_advice(
         label = "高于理想区间，仅刚需建议购买"
     else:
         level = "above_target"
-        label = "高于理想浮动区间，建议观望"
+        label = ABOVE_TARGET_EXECUTION_COPY
 
     return {
         "level": level,

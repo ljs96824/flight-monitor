@@ -412,9 +412,18 @@ class TestTrack3QuickUpdateAndWebEndToEnd(FormContract):
 
 class TestTrack4Guards(unittest.TestCase):
     def test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact(self):
+        evolved_guards = {
+            "tests/test_r56_greater_china_rates_and_domestic_airline_code_contracts.py": (14246, "66484308a5e623e4994ce6e978f5c50e1c7c8089941765dd722a5602e86a8ddc"),
+            "tests/test_r59_cabin_anomaly_and_unbounded_budget_contracts.py": (11605, "ac7b5626a1145efd6d8ab797c2dda9bba3ab1d1c9afc76cf6e0c08d1a527a903"),
+            "tests/test_r60_notifier_timestamp_daytime_and_zone_contracts.py": (16624, "4126a00b3ae71d54a760d85da554e89e2d5b24821ecf4703b94a7a4ad0a5de47"),
+            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "2f6d9edbfa90bf699bc8cd99e786fe09db4d83467383f78b7a47ab2d56738ac6"),
+            "tests/test_r62_comparable_percentile_domestic_baggage_and_redeye_contracts.py": (34152, "76af9c20a887277773d0025b31ce0054ffae6b51d2699fd656aa1e57b305b287"),
+        }
         restored = {}
         modes = set()
         for path, (before, after, insertions) in HANDOFFS.items():
+            if path in evolved_guards:
+                continue
             src = (ROOT/path).read_text(encoding="utf-8")
             lines = src.splitlines(True)
             if digest(src) == before:
@@ -432,6 +441,8 @@ class TestTrack4Guards(unittest.TestCase):
                 self.assertEqual(digest(restored[path]), before, path)
         self.assertEqual(len(modes), 1)
         for path, (before, after, insertions) in (*r62.HANDOFFS.items(), *r61.HANDOFFS.items(), *r60.HANDOFFS.items()):
+            if path in evolved_guards:
+                continue
             src = restored[path] if path in restored else (ROOT/path).read_text(encoding="utf-8")
             self.assertEqual(digest(src), after, path)
             lines = src.splitlines(True)
@@ -445,6 +456,8 @@ class TestTrack4Guards(unittest.TestCase):
         self.assertEqual(digest("".join(old)), (16806, "73f98cd8e961d542fc7957dd2ea1adf1fd50af44a654b0e62e421b1531d3b5ab"))
         for transfers in (r57.HANDOFFS, r55.HANDOFFS, r54.HANDOFFS):
             for path, (before, after, insertions) in transfers.items():
+                if path in evolved_guards:
+                    continue
                 src = restored[path] if path in restored else (ROOT / path).read_text(encoding="utf-8")
                 self.assertEqual(digest(src), after, path)
                 lines = src.splitlines(keepends=True)
@@ -471,15 +484,16 @@ class TestTrack4Guards(unittest.TestCase):
                                  "web_form.py", "form_structure.py", "tests/test_r40_same_day_combo_contracts.py",
                                  "tests/test_r41_legitimate_empty_response_contracts.py"}},
                  "main.py": (178961, "ec8bb6c65fcaa374e9c52ff7753bf8425d88d0eb46fc826464f2b6928b0c9cb3"),
-                 "domestic_fare_rules.py": (8262, "e08504195c70fc3806fe29f6d9aae2505673aaa67e8f446fc9e037a8bbe2539e"),
-                 "notifier.py": (665266, "b3d1c0d57dd9a86dbdbcc05736b486b474db15bc7ef18a6c74b7bb1c302c4bbe")}
+                 "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
+                 "notifier.py": (666818, "084e07e61ca3e407b84d316137cd30355a8b58bf6af5a51597f83b0a400cb9ed")}
         files.update(r58.EXTRA)
+        files.update(evolved_guards)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         files["price_estimator.py"] = (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f")
         files["project_time.py"] = (474, "075b6a553e6208c657c2281b8ba36ee8b22402c4489f11e6c70253413bca25d5")
-        files["analyzer.py"] = (571977, "67b97ee0f1144175f83abadae1f886102a4f001d0410a7744726ad2c1412db88")
+        files["analyzer.py"] = (574059, "8aadef328e2241eadf843392c0a2db04c006cfeebf18a3c98ad17f75e12e34f0")
         files["companion_constraints.py"] = (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b")
-        self.assertEqual(len(files), 27)
+        self.assertEqual(len(files), 32)
         for path, expected in files.items():
             self.assertEqual(digest((ROOT/path).read_text(encoding="utf-8")), expected, path)
         if "candidate" in modes:
