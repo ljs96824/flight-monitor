@@ -251,7 +251,7 @@ def _post_pushplus(pushplus_token: str, title: str, content: str):
     try:
         return resp.json()
     except json.JSONDecodeError:
-        print(f"[推送] JSON解析失败，响应内容: {resp.text[:200]}")
+        print("[推送] PushPlus响应不是有效JSON")
         print(f"[推送] 消息长度: {len(content)}字符，可能超出限制")
         return None
 
@@ -1268,10 +1268,13 @@ def send(content: str | PushRender, title: str = "航班监控通知") -> bool:
             "[推送] NO_LIVE_API=1，已阻止真实 PushPlus 发送"
         )
         return False
+    from delivery_receipts import record_channel_attempt
+
     structured = isinstance(content, PushRender)
     original_content = render_push_render(content) if structured else str(content or "")
     pushplus_token = os.environ.get("PUSHPLUS_TOKEN", "")
     if not pushplus_token:
+        record_channel_attempt("pushplus", status="rejected", reason_code="missing_token")
         _log_notification(original_content)
         print("[推送] 未配置 PUSHPLUS_TOKEN，已写入本地通知日志")
         return False
@@ -1281,6 +1284,7 @@ def send(content: str | PushRender, title: str = "航班监控通知") -> bool:
     try:
         msg = _prepare_pushplus_content(content)
     except ValueError:
+        record_channel_attempt("pushplus", status="rejected", reason_code="content_prepare_error")
         _log_notification(original_content)
         return False
     resolved_title = (
@@ -1289,23 +1293,42 @@ def send(content: str | PushRender, title: str = "航班监控通知") -> bool:
         else _notification_title_from_content(msg, title)
     )
     print(f"[推送] 消息长度: {len(msg)} 字符")
-    result = _post_pushplus(pushplus_token, resolved_title, msg)
-    if result and result.get("code") == 200:
+    try:
+        result = _post_pushplus(pushplus_token, resolved_title, msg)
+        if result is None and structured:
+            minimal = prepare_push_render(content, compact_chars=0, max_chars=0).content
+            try:
+                _check_airport_disclosure(content, minimal)
+            except ValueError:
+                minimal = msg
+            if minimal != msg:
+                result = _post_pushplus(pushplus_token, resolved_title, minimal)
+    except Exception as exc:
+        connect_names = ("ConnectError", "ConnectTimeout", "UnsupportedProtocol")
+        connect_types = tuple(
+            cls for name in connect_names
+            if isinstance(cls := getattr(httpx, name, None), type) and issubclass(cls, BaseException)
+        ) + (ConnectionRefusedError,)
+        error_type = type(exc).__name__
+        is_connect = isinstance(exc, connect_types) or error_type in connect_names
+        if is_connect:
+            record_channel_attempt("pushplus", status="rejected", reason_code="pushplus_connect_failed",
+                                   error_type=error_type)
+        else:
+            record_channel_attempt("pushplus", status="timeout_unknown", reason_code="pushplus_dispatch_interrupted",
+                                   error_type=error_type)
+        raise
+    code = result.get("code") if isinstance(result, dict) else None
+    if code == 200:
+        record_channel_attempt("pushplus", status="accepted", reason_code="pushplus_accepted")
         print("PushPlus推送成功")
         return True
-    print(f"PushPlus返回异常: {result}")
-    if result is None and structured:
-        minimal = prepare_push_render(content, compact_chars=0, max_chars=0).content
-        try:
-            _check_airport_disclosure(content, minimal)
-        except ValueError:
-            _log_notification(original_content)
-            return False
-        if minimal != msg:
-            result = _post_pushplus(pushplus_token, resolved_title, minimal)
-            if result and result.get("code") == 200:
-                print("PushPlus最小安全模板推送成功")
-                return True
+    if isinstance(result, dict):
+        reason = f"pushplus_code_{code}" if type(code) is int else "pushplus_response_rejected"
+        record_channel_attempt("pushplus", status="rejected", reason_code=reason)
+        print(f"PushPlus返回异常: {reason}")
+    else:
+        record_channel_attempt("pushplus", status="timeout_unknown", reason_code="pushplus_indeterminate_response")
     _log_notification(original_content)
     return False
 

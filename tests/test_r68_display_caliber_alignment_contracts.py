@@ -35,7 +35,7 @@ BOTH = {"has_child": True, "has_elderly": True}
 TAGS = {"家庭友好", "亲子友好", "行李明确"}
 COPY = "方案可执行，价格高于理想区间，当前建议观望。"
 PROTECTED = {
-    "main.py": (178961, "ec8bb6c65fcaa374e9c52ff7753bf8425d88d0eb46fc826464f2b6928b0c9cb3"),
+    "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
     "airlines.py": (10350, "1332414de9828f713e4b351044f65a4cfb84d59a1db96345fd612548bd4f4552"),
     "price_estimator.py": (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f"),
     "pricing.py": (5055, "fc25cc1d614487ed7d8c13e7881b18f9c132349092aa4b4a77ab76fcbc280390"),

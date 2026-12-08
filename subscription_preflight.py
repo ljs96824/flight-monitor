@@ -122,10 +122,29 @@ def evaluate_subscription_preflight(
     collection_dates = derive_subscription_collection_dates(subscription)
     latest_date = max(collection_dates) if collection_dates else None
     effective_today = today or shanghai_today()
+    expired = latest_date is not None and latest_date < effective_today
+    reason_code = "expired" if expired else ""
+    reason = "全部采集日期已过期" if expired else ""
+    if not expired:
+        same_day = _as_bool(_first_value(subscription, "same_day_round_trip"))
+        round_trip = _as_bool(_first_value(subscription, "round_trip")) or same_day
+        depart = _parse_date(_first_value(subscription, "depart_date"))
+        returning = _parse_date(_first_value(subscription, "return_date"))
+        if same_day and returning is None:
+            returning = depart
+        raw_flex = _first_value(subscription, "date_flexibility")
+        if round_trip and depart is not None and depart < effective_today:
+            return_only_supported = (
+                not same_day and raw_flex in (0, "0", None)
+                and returning is not None and depart < effective_today <= returning
+            )
+            if not return_only_supported:
+                reason_code = "expired_outbound_unsupported_roundtrip"
+                reason = f"去程已过期({depart.isoformat()})且弹性/当天往返不支持单返程采集"
     return {
-        "skip": bool(latest_date is not None and latest_date < effective_today),
-        "reason_code": "expired" if latest_date is not None and latest_date < effective_today else "",
-        "reason": "全部采集日期已过期" if latest_date is not None and latest_date < effective_today else "",
+        "skip": bool(reason_code),
+        "reason_code": reason_code,
+        "reason": reason,
         "today": effective_today,
         "collection_dates": collection_dates,
         "latest_date": latest_date,

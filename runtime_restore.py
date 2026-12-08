@@ -391,6 +391,7 @@ def _candidate_path(restored: Path, source_root: str) -> Path:
                 "basket_state.json",
                 "basket_sentinel.json",
                 "signals_history.jsonl",
+                "delivery_receipts.json",
             }
             else "evidence"
             if source_root in {"payloads", "logs/rounds"}
@@ -509,6 +510,8 @@ def restore_to_production(
         ]
         if (data_root / "feedback.json").exists():
             lock_targets.append(data_root / "feedback.json")
+        if (data_root / "delivery_receipts.json").exists():
+            lock_targets.append(data_root / "delivery_receipts.json")
         with ExitStack() as locks:
             for target in lock_targets:
                 locks.enter_context(file_lock(target))

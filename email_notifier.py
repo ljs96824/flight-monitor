@@ -13,6 +13,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 
+from delivery_receipts import record_channel_attempt
 from log_utils import redact_text, safe_log
 from notification_config import DEFAULT_NOTIFICATION_PRIVACY_LEVEL, resolve_notification_privacy_level
 
@@ -138,9 +139,9 @@ def build_trend_png(price_history, ideal_price=None, max_price=None, current_pri
 
 def _sanitize_smtp_error(exc: object, smtp_pass: str = "") -> str:
     text = redact_text(str(exc))
-    password = smtp_pass or os.getenv("SMTP_PASS", "")
-    if password:
-        text = text.replace(password, "***").replace(redact_text(password), "***")
+    for secret in (smtp_pass or os.getenv("SMTP_PASS", ""), os.getenv("SMTP_USER", "")):
+        if secret:
+            text = text.replace(secret, "***").replace(redact_text(secret), "***")
     return text
 
 
@@ -198,6 +199,7 @@ def send_email(to_email: str, subject: str, html_content: str, inline_images: di
         if provider not in PROVIDERS:
             raise ValueError("SMTP_PROVIDER 配置无效")
     except Exception as exc:
+        record_channel_attempt("email", status="rejected", reason_code="smtp_config_invalid", error_type=type(exc).__name__)
         safe_log(f"[邮件] SMTP配置无效: {_sanitize_smtp_error(exc)}")
         return False
     smtp_user = os.getenv("SMTP_USER", "")
@@ -211,17 +213,21 @@ def send_email(to_email: str, subject: str, html_content: str, inline_images: di
     #   problem rather than an application bug.
 
     if not isinstance(to_email, str) or not to_email.strip():
+        record_channel_attempt("email", status="rejected", reason_code="missing_recipient")
         print("[邮件] 未提供收件邮箱")
         return False
     recipient = to_email.strip()
     if "\r" in to_email or "\n" in to_email:
+        record_channel_attempt("email", status="rejected", reason_code="invalid_recipient")
         safe_log("[邮件] 收件邮箱包含换行，已取消发送")
         return False
     if not smtp_user or not smtp_pass:
+        record_channel_attempt("email", status="rejected", reason_code="missing_credentials")
         print("[邮件] SMTP_USER 或 SMTP_PASS 未配置")
         return False
 
     if "\r" in smtp_user or "\n" in smtp_user:
+        record_channel_attempt("email", status="rejected", reason_code="invalid_sender")
         safe_log("[邮件] 发件邮箱包含换行，已取消发送")
         return False
 
@@ -240,10 +246,12 @@ def send_email(to_email: str, subject: str, html_content: str, inline_images: di
             msg.attach(img)
         msg_string = msg.as_string()
     except Exception as exc:
+        record_channel_attempt("email", status="rejected", reason_code="mime_error", error_type=type(exc).__name__)
         safe_log(f"[邮件] 邮件构造失败: {_sanitize_smtp_error(exc, smtp_pass)}")
         return False
 
     server = None
+    dispatch_started = False
     try:
         if use_ssl:
             server = smtplib.SMTP_SSL(host, port, timeout=30)
@@ -251,22 +259,32 @@ def send_email(to_email: str, subject: str, html_content: str, inline_images: di
             server = smtplib.SMTP(host, port, timeout=30)
             server.starttls()
         server.login(smtp_user, smtp_pass)
+        dispatch_started = True
         server.sendmail(smtp_user, [recipient], msg_string)
-        safe_log(f"[邮件] 发送成功 → {recipient}")
+        record_channel_attempt("email", status="accepted", reason_code="smtp_accepted")
+        safe_log("[邮件] 发送成功")
         return True
-    except (socket.timeout, TimeoutError, ConnectionError):
-        print("[邮件] 连接SMTP服务器超时。如使用Gmail，国内需代理访问")
-        return False
-    except OSError as exc:
-        safe_log(f"[邮件] 连接SMTP服务器失败: {_sanitize_smtp_error(exc, smtp_pass)}")
-        if provider == "gmail":
-            print("[邮件] Gmail在国内网络通常无法直连，请使用代理或海外部署")
-        return False
-    except smtplib.SMTPAuthenticationError:
-        print("[邮件] SMTP认证失败，请确认邮箱账号和授权码，不要使用登录密码")
-        return False
     except Exception as exc:
-        safe_log(f"[邮件] 发送失败: {_sanitize_smtp_error(exc, smtp_pass)}")
+        error_type = type(exc).__name__
+        if dispatch_started and isinstance(exc, smtplib.SMTPResponseException):
+            status, reason = "rejected", f"smtp_code_{exc.smtp_code}"
+        elif dispatch_started and isinstance(exc, smtplib.SMTPRecipientsRefused):
+            status, reason = "rejected", "smtp_recipients_refused"
+        elif dispatch_started:
+            status, reason = "timeout_unknown", "smtp_post_data_timeout_or_disconnect"
+        else:
+            status, reason = "rejected", "smtp_connect_or_auth_failed"
+        record_channel_attempt("email", status=status, reason_code=reason, error_type=error_type)
+        if isinstance(exc, (socket.timeout, TimeoutError, ConnectionError)):
+            print("[邮件] 连接SMTP服务器超时。如使用Gmail，国内需代理访问")
+        elif isinstance(exc, OSError):
+            safe_log(f"[邮件] 连接SMTP服务器失败: {_sanitize_smtp_error(exc, smtp_pass)}")
+            if provider == "gmail":
+                print("[邮件] Gmail在国内网络通常无法直连，请使用代理或海外部署")
+        elif isinstance(exc, smtplib.SMTPAuthenticationError):
+            print("[邮件] SMTP认证失败，请确认邮箱账号和授权码，不要使用登录密码")
+        else:
+            safe_log(f"[邮件] 发送失败: {_sanitize_smtp_error(exc, smtp_pass)}")
         return False
     finally:
         if server:
