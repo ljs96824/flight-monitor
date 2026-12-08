@@ -36,7 +36,7 @@ PROTECTED = {
     "constraint_summary.py": (3595, "ab7a1505ff953891c7959e7e2412bc3ce7f93f93732e48c7557f5d43ebb3752b"),
     "constraint_fingerprint.py": (11459, "b396aef5431cc976754bab2a5a2474641b78d38002844a808521b2f228c415a9"),
     "form_concepts.py": (37206, "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6"),
-    "notifier.py": (666818, "084e07e61ca3e407b84d316137cd30355a8b58bf6af5a51597f83b0a400cb9ed"),
+    "notifier.py": (670380, "47589cc9b33b06c63b4d5d36fc194b57c62a8479fe11e21a1c29c461dac5458e"),
     "tests/fixtures/form_normalization_baseline_v1.json": (180179, "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9"),
     "test_same_day_business_mode.py": (77107, "066ae51ff5c0c7500d5a8a992558bb037fa03e0b337e9ddbaa81c5349e8a2dcd"),
 }

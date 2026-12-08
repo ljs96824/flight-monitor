@@ -594,7 +594,7 @@ class PushPlusRenderingTest(unittest.TestCase):
 
 
     def test_candidate_price_summary_raises_when_budget_primary_price_is_below_budget(self):
-        from notifier import _candidate_price_summary_text
+        from notifier import _candidate_price_summary_text, assert_candidate_budget_summary_consistent
 
         payload = {
             "candidate_price_summary": {
@@ -609,7 +609,10 @@ class PushPlusRenderingTest(unittest.TestCase):
         }
 
         with self.assertRaises(AssertionError):
-            _candidate_price_summary_text(payload)
+            assert_candidate_budget_summary_consistent(payload["candidate_price_summary"])
+        text = _candidate_price_summary_text(payload)
+        self.assertIn("\u9884\u7b97\u5224\u65ad\u4e0d\u53ef\u7528", text)
+        self.assertNotIn("\u8d85\u51fa\u9884\u7b97", text)
 
     def test_candidate_price_summary_labels_budget_scope_price(self):
         from notifier import _candidate_price_summary_text
