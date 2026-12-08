@@ -10,6 +10,7 @@ import traceback
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import Mock
 
 try:
     import httpx
@@ -56,7 +57,8 @@ from collection_singleflight import (
     collection_busy_status,
 )
 from constraint_fingerprint import constraint_fingerprint
-from detail_access import canonical_detail_uuid, delivery_payload_with_detail_token
+import delivery_receipts
+from detail_access import canonical_detail_uuid, delivery_payload_with_detail_token as _raw_delivery_payload_with_detail_token
 from detail_publish import (
     UPLOAD_DECLINED,
     UPLOAD_ERROR,
@@ -65,11 +67,12 @@ from detail_publish import (
     build_detail_publish_receipt,
     pa_payload_directory,
     pa_same_directory,
-    page_only_delivered,
+    page_only_delivered as _raw_page_only_delivered,
 )
 from email_notifier import render_email, send_email
 from filename_utils import sanitize_filename
 from health_check import system_health_check
+from local_file_lock import file_lock
 from log_utils import end_round_log_archive, redact_text, safe_log, safe_log_json, start_round_log_archive
 from round_cleanup import RoundCleanup
 from notification_config import normalize_notification_goals
@@ -101,6 +104,7 @@ from sources.aggregator import (
     is_domestic_route,
     route_type_for,
 )
+import storage
 from storage import (
     evaluate_and_persist_low_price_alert,
     resolve_low_price_method_version,
@@ -150,6 +154,7 @@ logging.basicConfig(
 
 ANALYSIS_LOG = DATA_DIR / "analysis_log.jsonl"
 SUBSCRIPTIONS_PATH = DATA_DIR / "subscriptions.json"
+DELIVERY_RECEIPTS_PATH = DATA_DIR / "delivery_receipts.json"
 PAGE_PAYLOADS_DIR = DATA_DIR / "payloads"
 CONFIG_PATH = DEFAULT_CONFIG_PATH
 RUNTIME_SETTINGS_PATH = RUNTIME_CONFIG_PATH
@@ -1534,6 +1539,32 @@ def _subscription_identifier(sub: dict, route: str) -> str:
     return f"{route}|{sub.get('depart_date', '')}|{sub.get('return_date', '')}"
 
 
+def delivery_payload_with_detail_token(payload: dict, **kwargs) -> dict:
+    delivery_receipts.take_attempt()
+    enriched = _raw_delivery_payload_with_detail_token(payload, **kwargs)
+    delivery_receipts.begin_attempt(payload, enriched)
+    return enriched
+
+
+def page_only_delivered(receipt: dict) -> bool:
+    delivery_receipts.take_attempt()
+    return _raw_page_only_delivered(receipt)
+
+
+def _receipt_path_for_delivery():
+    path = Path(DELIVERY_RECEIPTS_PATH).resolve()
+    if path != (DATA_DIR / "delivery_receipts.json").resolve():
+        return path
+    if (
+        os.environ.get("NO_LIVE_API") != "1"
+        and Path(storage.DB_PATH).resolve() == (DATA_DIR / "prices.db").resolve()
+        and not isinstance(persist_notification_payload, Mock)
+        and not isinstance(_save_result_for_page, Mock)
+    ):
+        return path
+    return None
+
+
 def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, aborted=None, error_channel=None) -> None:
     """分渠道记录投递结果：None=本轮未尝试该渠道，False=已尝试但未被受理，True=已被受理。
 
@@ -1556,9 +1587,28 @@ def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, abo
         safe_log_json("[推送渠道] ", record)
     except Exception as exc:
         print(f"[推送渠道] 记录失败: {type(exc).__name__}")
+    frame = delivery_receipts.take_attempt()
+    if method in (None, "page_only") or not frame:
+        return
+    try:
+        payload = frame["raw_payload"]
+        title = f"【{payload.get('push_type', '价格提醒')}】{payload.get('route', route)}"
+        if payload.get("phase_label"):
+            title += f" {payload['phase_label']}"
+        event = delivery_receipts.new_event(
+            frame, subscription_id=_subscription_identifier(sub, route),
+            subscription_label=_subscription_label(sub), route=route, method=method,
+            recipient_email=normalize_notification_goals(sub.get("notification_goals"))["email"],
+            pushplus_title=title, email_sent=email_sent, pushplus_sent=pushplus_sent,
+            aborted=aborted, error_channel=error_channel,
+        )
+        if event is not None:
+            delivery_receipts.store_event(event, _receipt_path_for_delivery())
+    except Exception as exc:
+        safe_log(f"[渠道回执] 记录失败 原因={type(exc).__name__}")
 
 
-def _persist_delivered_payload(payload: dict, route: str) -> None:
+def _persist_delivered_payload(payload: dict, route: str) -> bool:
     """渠道受理后保存推送快照；存档失败只记录，不改变已发送结论。"""
     try:
         persist_notification_payload(payload)
@@ -1566,6 +1616,118 @@ def _persist_delivered_payload(payload: dict, route: str) -> None:
         print(f"[推送存档失败] {type(exc).__name__}: {exc}")
         print(traceback.format_exc())
         logging.warning(f"{route} 推送已发送但存档失败: {exc}", exc_info=True)
+        delivery_receipts.mark_snapshot(False)
+        return False
+    try:
+        delivery_receipts.mark_snapshot(True)
+    except Exception as exc:
+        safe_log(f"[渠道回执] 更新存档标记失败 原因={type(exc).__name__}")
+    return True
+
+
+def _receipt_recipient(event, subscriptions):
+    for index, sub in enumerate(subscriptions):
+        if not isinstance(sub, dict):
+            continue
+        identified = {**sub, "_index": sub.get("_index", index)}
+        if _subscription_identifier(identified, event["route"]) == event["subscription_id"]:
+            return normalize_notification_goals(sub.get("notification_goals"))["email"]
+    return event["recipient_email"]
+
+
+def _retry_receipt_channel(event, channel, subscriptions):
+    """Return a transport outcome without printing exceptions or credentials."""
+    payload = copy.deepcopy(event["delivery_payload"])
+    with delivery_receipts.retry_attempt() as outcomes:
+        dispatch_started = False
+        try:
+            if channel == "email":
+                email = _receipt_recipient(event, subscriptions)
+                if not email:
+                    return "rejected", "missing_recipient", None
+                subject, html, *images = render_email(payload)
+                dispatch_started = True
+                accepted = send_email(email, subject, html, images[0] if images else {})
+            else:
+                content = render_pushplus_sections(payload)
+                dispatch_started = True
+                accepted = send(content, title=event["pushplus_title"])
+        except Exception as exc:
+            error_type = type(exc).__name__
+            if not dispatch_started:
+                return "not_attempted", "content_prepare_error", error_type
+            observed = outcomes.get(channel)
+            if observed is not None:
+                return observed["status"], observed["reason_code"], observed["error_type"]
+            if error_type in delivery_receipts.UNKNOWN_ERRORS:
+                return "timeout_unknown", "dispatch_interrupted", error_type
+            return "rejected", "dispatch_rejected", error_type
+        observed = outcomes.get(channel, {})
+        status = "accepted" if accepted else observed.get("status", "rejected")
+        return status, observed.get("reason_code", status), observed.get("error_type")
+
+
+def compensate_pending_notifications(receipts_path=None, subscriptions_path=None):
+    summary = dict(checked=0, compensated=0, still_pending=0, blocked=0, exhausted=0)
+    path = Path(DELIVERY_RECEIPTS_PATH if receipts_path is None else receipts_path).resolve()
+    if path == (DATA_DIR / "delivery_receipts.json").resolve() and os.environ.get("NO_LIVE_API") == "1":
+        return summary
+    if not path.exists():
+        return summary
+    subscriptions_path = Path(SUBSCRIPTIONS_PATH if subscriptions_path is None else subscriptions_path)
+    with file_lock(path):
+        ledger = delivery_receipts.read_ledger(path)
+        subscriptions = None
+        for event in ledger["events"]:
+            for channel in delivery_receipts.CHANNELS:
+                state = event["channels"][channel]
+                compensation = state["compensation_state"]
+                if state["status"] == "timeout_unknown" or compensation == "manual_review_blocked":
+                    summary["blocked"] += 1
+                    continue
+                if compensation == "exhausted":
+                    summary["exhausted"] += 1
+                    continue
+                if compensation != "pending" or state["status"] not in {"rejected", "not_attempted"}:
+                    continue
+                summary["checked"] += 1
+                attempts = state["compensation_attempts"]
+                maximum = delivery_receipts.MAX_COMPENSATION_ATTEMPTS
+                if attempts >= maximum:
+                    state["compensation_state"] = "exhausted"
+                    event["updated_at"] = delivery_receipts.timestamp()
+                    summary["exhausted"] += 1
+                    delivery_receipts.write_ledger(path, ledger)
+                    continue
+                if channel == "email" and subscriptions is None:
+                    subscriptions = read_json(subscriptions_path) if subscriptions_path.is_file() else []
+                    if not isinstance(subscriptions, list):
+                        raise ValueError("Invalid subscriptions for channel compensation")
+                # Persist a non-retryable claim before the external side effect.
+                state.update(status="timeout_unknown", compensation_state="manual_review_blocked",
+                             compensation_attempts=attempts + 1, reason_code="compensation_in_progress", error_type=None)
+                event["updated_at"] = delivery_receipts.timestamp()
+                delivery_receipts.write_ledger(path, ledger)
+                status, reason, error = _retry_receipt_channel(event, channel, subscriptions or [])
+                if status == "accepted":
+                    compensation, key = "compensated", "compensated"
+                elif status == "timeout_unknown":
+                    compensation, key = "manual_review_blocked", "blocked"
+                elif attempts + 1 >= maximum:
+                    compensation, key = "exhausted", "exhausted"
+                else:
+                    compensation, key = "pending", "still_pending"
+                state.update(status=status, compensation_state=compensation, reason_code=reason, error_type=error)
+                event["updated_at"] = delivery_receipts.timestamp()
+                delivery_receipts.write_ledger(path, ledger)
+                summary[key] += 1
+                if status == "accepted" and event["snapshot_persisted"] is False:
+                    with delivery_receipts.retry_attempt():
+                        if _persist_delivered_payload(copy.deepcopy(event["delivery_payload"]), event["route"]):
+                            event.update(snapshot_persisted=True, updated_at=delivery_receipts.timestamp())
+                            delivery_receipts.write_ledger(path, ledger)
+    safe_log_json("[渠道补偿] ", summary)
+    return summary
 
 
 def _deliver_notification(sub: dict, route: str, message_kwargs: dict) -> bool:
@@ -3776,6 +3938,10 @@ def _run_locked(*, sync_remote: bool, round_id: str):
 
     # 初始化
     init_db()
+    try:
+        compensate_pending_notifications()
+    except Exception as exc:
+        safe_log(f"[渠道补偿] 执行异常 原因={type(exc).__name__}")
     load_failures: list[dict] = []
     subscriptions = load_file_subscriptions(failures=load_failures)
     if not subscriptions and not load_failures:

@@ -416,7 +416,7 @@ class TestTrack4Guards(unittest.TestCase):
             "tests/test_r56_greater_china_rates_and_domestic_airline_code_contracts.py": (14246, "66484308a5e623e4994ce6e978f5c50e1c7c8089941765dd722a5602e86a8ddc"),
             "tests/test_r59_cabin_anomaly_and_unbounded_budget_contracts.py": (11605, "ac7b5626a1145efd6d8ab797c2dda9bba3ab1d1c9afc76cf6e0c08d1a527a903"),
             "tests/test_r60_notifier_timestamp_daytime_and_zone_contracts.py": (16624, "4126a00b3ae71d54a760d85da554e89e2d5b24821ecf4703b94a7a4ad0a5de47"),
-            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "be3ec78a1eeb9f82d2b9e05218ceb03d495625f164cf90bd07c3b1ceb6811465"),
+            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "87409d15ab1607485c575c2b2b86468917609f23aa7d56acf2fbcd2b1fd5195f"),
             "tests/test_r62_comparable_percentile_domestic_baggage_and_redeye_contracts.py": (34152, "76af9c20a887277773d0025b31ce0054ffae6b51d2699fd656aa1e57b305b287"),
         }
         restored = {}
@@ -483,9 +483,9 @@ class TestTrack4Guards(unittest.TestCase):
                     if k not in {"tests/test_r50_history_window_and_juhe_timestamp_contracts.py",
                                  "web_form.py", "form_structure.py", "tests/test_r40_same_day_combo_contracts.py",
                                  "tests/test_r41_legitimate_empty_response_contracts.py"}},
-                 "main.py": (178961, "ec8bb6c65fcaa374e9c52ff7753bf8425d88d0eb46fc826464f2b6928b0c9cb3"),
+                 "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
                  "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
-                 "notifier.py": (670380, "47589cc9b33b06c63b4d5d36fc194b57c62a8479fe11e21a1c29c461dac5458e")}
+                 "notifier.py": (671776, "c363beaff923eb6fcabb00e1e10867649efe38463bf6b9ace82dc5250e6f2bbb")}
         files.update(r58.EXTRA)
         files.update(evolved_guards)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")

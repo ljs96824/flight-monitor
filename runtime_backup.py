@@ -57,6 +57,7 @@ RUNTIME_BACKUP_SPEC = {
         "basket_state.json",
         "basket_sentinel.json",
         "signals_history.jsonl",
+        "delivery_receipts.json",
     ),
     "evidence": (
         "payloads",
@@ -768,12 +769,15 @@ def _capture_phase_a(
 ) -> dict:
     entries: list[dict] = []
     feedback = data_root / "feedback.json"
+    delivery_receipts = data_root / "delivery_receipts.json"
     lock_paths = [
         data_root / "api_usage.json",
         data_root / "subscriptions.json",
         feedback,
         data_root / "runtime_config.yaml",
     ]
+    if delivery_receipts.is_file():
+        lock_paths.append(delivery_receipts)
 
     with ExitStack() as locks:
         for path in lock_paths:
@@ -782,6 +786,8 @@ def _capture_phase_a(
         _strict_json(data_root / "subscriptions.json")
         if feedback.exists():
             _strict_json(feedback)
+        if delivery_receipts in lock_paths:
+            _strict_json(delivery_receipts)
         _strict_yaml(data_root / "runtime_config.yaml")
 
         try:
@@ -858,7 +864,8 @@ def _capture_forensic(staging: Path, data: Path, backup_id: str, created_at_utc:
     files = []
     issues = []
     with ExitStack() as locks:
-        for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml", "backup_status.json"):
+        for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml",
+                     "backup_status.json", "delivery_receipts.json"):
             path = data / name
             lock = path.with_name(path.name + ".lock")
             _reject_forensic_links(path)
