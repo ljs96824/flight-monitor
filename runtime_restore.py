@@ -197,6 +197,10 @@ def verify_restored_runtime(root: str | Path) -> dict:
             raise ManifestVerificationError(f"文件SHA256不匹配: {archive_path}")
 
         validation = str(item.get("validation") or "")
+        if target.name == "low_price_notice_state.json" and validation != "json_parsed":
+            raise ManifestVerificationError(f"JSON验证元数据缺失或无效: {archive_path}")
+        if target.name == "api_usage_conflict.log" and not validation.startswith("jsonl_parsed:"):
+            raise ManifestVerificationError(f"JSONL验证元数据缺失或无效: {archive_path}")
         if validation == "sqlite_integrity_ok":
             try:
                 current = inspect_sqlite(target)
@@ -217,8 +221,11 @@ def verify_restored_runtime(root: str | Path) -> dict:
                 raise ManifestVerificationError(f"JSON验证失败: {archive_path}") from exc
         elif validation.startswith("jsonl_parsed:"):
             try:
-                _strict_jsonl(target)
-            except RuntimeStateValidationError as exc:
+                actual_lines = _strict_jsonl(target)
+                expected_lines = int(validation.split(":", 1)[1])
+                if actual_lines != expected_lines:
+                    raise ValueError("JSONL line count does not match the manifest")
+            except (RuntimeStateValidationError, ValueError) as exc:
                 json_ok = False
                 raise ManifestVerificationError(f"JSONL验证失败: {archive_path}") from exc
         elif validation == "yaml_parsed":
@@ -377,29 +384,10 @@ def _top_source_root(source_rel: str) -> str | None:
 
 
 def _candidate_path(restored: Path, source_root: str) -> Path:
-    if source_root in {"prices.db", "observations.sqlite3", "api_usage.json"}:
-        return restored / "core_snapshot" / source_root
-    return restored / PurePosixPath(
-        _archive_path_for(
-            source_root,
-            "business_state"
-            if source_root
-            in {
-                "feedback.json",
-                "price_calendar",
-                "pushed_plans",
-                "basket_state.json",
-                "basket_sentinel.json",
-                "signals_history.jsonl",
-                "delivery_receipts.json",
-            }
-            else "evidence"
-            if source_root in {"payloads", "logs/rounds"}
-            else "required_core"
-            if source_root in {"subscriptions.json", "runtime_config.yaml"}
-            else "diagnostics",
-        )
-    )
+    tier = _classify(source_root)
+    if tier not in {"required_core", "business_state", "evidence", "diagnostics"}:
+        raise ManifestVerificationError("manifest source_rel不属于可恢复运行状态")
+    return restored / PurePosixPath(_archive_path_for(source_root, tier))
 
 
 def _production_mappings(restored: Path, manifest: dict, data_root: Path):
@@ -512,6 +500,8 @@ def restore_to_production(
             lock_targets.append(data_root / "feedback.json")
         if (data_root / "delivery_receipts.json").exists():
             lock_targets.append(data_root / "delivery_receipts.json")
+        if (data_root / "low_price_notice_state.json").exists():
+            lock_targets.append(data_root / "low_price_notice_state.json")
         with ExitStack() as locks:
             for target in lock_targets:
                 locks.enter_context(file_lock(target))
