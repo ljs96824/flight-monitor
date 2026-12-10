@@ -448,15 +448,26 @@ def restore_to_production(
         raise ProductionRestoreNotConfirmed(
             "生产恢复必须同时提供--force-production和--confirm-production-restore RESTORE"
         )
-    project = Path(project_root).resolve()
+    supplied_project = Path(project_root).expanduser()
+    project = supplied_project.resolve()
     data_root = project / "data"
-    pre_output = Path(pre_restore_output_dir).expanduser()
+    supplied_pre_output = Path(pre_restore_output_dir).expanduser()
+    if not supplied_pre_output.is_absolute():
+        validate_output_directory(
+            supplied_pre_output,
+            project_root=project,
+            data_root=data_root,
+        )
     if forensic_pre_restore:
+        _reject_forensic_links(supplied_project.absolute())
+        _reject_forensic_links(supplied_project.absolute() / "data")
         _reject_forensic_links(data_root)
-        _reject_forensic_links(pre_output.absolute())
-        pre_output = validate_output_directory(pre_output, project_root=project, data_root=data_root)
-    else:
-        pre_output = pre_output.resolve()
+        _reject_forensic_links(supplied_pre_output)
+    pre_output = validate_output_directory(
+        supplied_pre_output,
+        project_root=project,
+        data_root=data_root,
+    )
     effective_lock_path = lock_path or resolve_collection_lock_path(base_dir=project)
     restore_id = f"restore_{uuid4().hex[:12]}"
     gate = acquire_collection_singleflight(
@@ -536,6 +547,9 @@ def restore_to_production(
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(rollback, destination)
                 raise
+    except BaseException:
+        shutil.rmtree(restored_root, ignore_errors=True)
+        raise
     finally:
         gate.release()
 
