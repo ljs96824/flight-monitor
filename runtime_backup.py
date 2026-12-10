@@ -58,6 +58,8 @@ RUNTIME_BACKUP_SPEC = {
         "basket_sentinel.json",
         "signals_history.jsonl",
         "delivery_receipts.json",
+        "low_price_notice_state.json",
+        "api_usage_conflict.log",
     ),
     "evidence": (
         "payloads",
@@ -174,13 +176,19 @@ def validate_output_directory(
 
 
 def _matches_pattern(relative: str, pattern: str) -> bool:
-    name = PurePosixPath(relative).name
-    return PurePosixPath(name).match(pattern) or PurePosixPath(relative).match(pattern)
+    path = PurePosixPath(relative)
+    return path.match(pattern) or any(PurePosixPath(part).match(pattern) for part in path.parts)
 
 
 def _classify(relative: str) -> str | None:
     value = relative.strip("/")
     top = value.split("/", 1)[0]
+    if value in _MANAGED_SQLITE_SIDECARS or value in RUNTIME_BACKUP_SPEC["excluded_exact"]:
+        return "excluded"
+    if top in RUNTIME_BACKUP_SPEC["excluded_prefixes"]:
+        return "excluded"
+    if any(_matches_pattern(value, pattern) for pattern in RUNTIME_BACKUP_SPEC["excluded_patterns"]):
+        return "excluded"
     if value in RUNTIME_BACKUP_SPEC["required_core"]:
         return "required_core"
     for configured in RUNTIME_BACKUP_SPEC["business_state"]:
@@ -193,15 +201,6 @@ def _classify(relative: str) -> str | None:
         return "evidence_parent"
     if value in RUNTIME_BACKUP_SPEC["diagnostics"]:
         return "diagnostics"
-    if value in _MANAGED_SQLITE_SIDECARS or value in RUNTIME_BACKUP_SPEC["excluded_exact"]:
-        return "excluded"
-    if top in RUNTIME_BACKUP_SPEC["excluded_prefixes"]:
-        return "excluded"
-    if any(
-        _matches_pattern(value, pattern)
-        for pattern in RUNTIME_BACKUP_SPEC["excluded_patterns"]
-    ):
-        return "excluded"
     return None
 
 
@@ -284,9 +283,10 @@ def scan_runtime_state(
         if path.is_symlink():
             unknown.append(f"{relative} (symlink)")
             continue
-        for configured in RUNTIME_BACKUP_SPEC["business_state"]:
-            if relative == configured or relative.startswith(f"{configured}/"):
-                present_configured.add(configured)
+        if tier != "excluded":
+            for configured in RUNTIME_BACKUP_SPEC["business_state"]:
+                if relative == configured or relative.startswith(f"{configured}/"):
+                    present_configured.add(configured)
 
         include = False
         if tier in {"required_core", "business_state"}:
@@ -393,7 +393,10 @@ def _strict_json(path: Path):
     # R26：与 read_json 同一读取口径(R25)；超长整数、嵌套过深与超过 MAX_JSON_NESTING 层同样按解析失败处理。
     try:
         with path.open("r", encoding="utf-8") as handle:
-            return parse_json_text(handle.read())
+            payload = parse_json_text(handle.read())
+        if path.name == "low_price_notice_state.json" and not isinstance(payload, dict):
+            raise ValueError(f"{path.name} root must be an object")
+        return payload
     except JSON_READ_ERRORS as exc:
         raise RuntimeStateValidationError(
             f"JSON解析失败: {path.name}: {type(exc).__name__}"
@@ -424,13 +427,14 @@ def _strict_yaml(path: Path):
 def _strict_jsonl(path: Path) -> int:
     count = 0
     line_number = 0
-    line_number = 0
     try:
         with path.open("r", encoding="utf-8") as handle:
             for line_number, line in enumerate(handle, start=1):
                 if not line.strip():
                     continue
-                parse_json_text(line)
+                row = parse_json_text(line)
+                if path.name == "api_usage_conflict.log" and not isinstance(row, dict):
+                    raise ValueError(f"line {line_number} root is not an object")
                 count += 1
     except JSON_READ_ERRORS as exc:
         raise RuntimeStateValidationError(
@@ -502,7 +506,7 @@ def _entry_for_file(
     elif path.suffix.lower() == ".json":
         _strict_json(path)
         validation = "json_parsed"
-    elif path.suffix.lower() == ".jsonl":
+    elif path.suffix.lower() == ".jsonl" or path.name == "api_usage_conflict.log":
         line_count = _strict_jsonl(path)
         validation = f"jsonl_parsed:{line_count}"
     elif path.suffix.lower() in {".yaml", ".yml"}:
@@ -770,6 +774,8 @@ def _capture_phase_a(
     entries: list[dict] = []
     feedback = data_root / "feedback.json"
     delivery_receipts = data_root / "delivery_receipts.json"
+    low_price_notice = data_root / "low_price_notice_state.json"
+    conflict_log = data_root / "api_usage_conflict.log"
     lock_paths = [
         data_root / "api_usage.json",
         data_root / "subscriptions.json",
@@ -778,6 +784,8 @@ def _capture_phase_a(
     ]
     if delivery_receipts.is_file():
         lock_paths.append(delivery_receipts)
+    if low_price_notice.is_file():
+        lock_paths.append(low_price_notice)
 
     with ExitStack() as locks:
         for path in lock_paths:
@@ -788,6 +796,11 @@ def _capture_phase_a(
             _strict_json(feedback)
         if delivery_receipts in lock_paths:
             _strict_json(delivery_receipts)
+        if low_price_notice in lock_paths:
+            _strict_json(low_price_notice)
+        # The conflict log is written under the api_usage.json lock.
+        if conflict_log.is_file():
+            _strict_jsonl(conflict_log)
         _strict_yaml(data_root / "runtime_config.yaml")
 
         try:
@@ -849,7 +862,7 @@ def _forensic_diagnosis(path: Path) -> str | None:
             inspect_sqlite(path)
         elif path.suffix.lower() == ".json":
             _strict_json(path)
-        elif path.suffix.lower() == ".jsonl":
+        elif path.suffix.lower() == ".jsonl" or path.name == "api_usage_conflict.log":
             _strict_jsonl(path)
         elif path.suffix.lower() in (".yaml", ".yml"):
             _strict_yaml(path)
@@ -865,13 +878,14 @@ def _capture_forensic(staging: Path, data: Path, backup_id: str, created_at_utc:
     issues = []
     with ExitStack() as locks:
         for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml",
-                     "backup_status.json", "delivery_receipts.json"):
+                     "backup_status.json", "delivery_receipts.json", "low_price_notice_state.json"):
             path = data / name
             lock = path.with_name(path.name + ".lock")
             _reject_forensic_links(path)
             _reject_forensic_links(lock)
             if path.is_file():
                 locks.enter_context(file_lock(path))
+        _reject_forensic_links(data / "api_usage_conflict.log")
         for path, relative, is_directory in _relative_paths(data):
             _reject_forensic_links(path)
             if not _is_within(path.resolve(), data):
