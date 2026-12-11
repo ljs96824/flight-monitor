@@ -23,8 +23,10 @@ from readonly_snapshot import SQLITE_FILENAMES, sha256_file
 from runtime_backup import (
     MANIFEST_VERSION,
     PROJECT_ROOT,
+    RUNTIME_BACKUP_SPEC,
     SQLITE_SIDECAR_SUFFIXES,
     RuntimeStateValidationError,
+    _MANAGED_DIRECTORY_PATHS,
     _archive_path_for,
     _classify,
     _reject_forensic_links,
@@ -418,6 +420,123 @@ def _production_mappings(restored: Path, manifest: dict, data_root: Path):
     return mappings
 
 
+_LEGACY_MANAGED_TIERS = {
+    "pushed_plans": "business_state",
+    "price_calendar": "business_state",
+    "payloads": "evidence",
+    "logs/rounds": "evidence",
+}
+_GENERATED_METADATA_PATHS = {
+    "generated:snapshot_manifest.json": "core_snapshot/snapshot_manifest.json",
+    "generated:tcurve_source.txt": "replay/tcurve_source.txt",
+    "generated:forecast_source.txt": "replay/forecast_source.txt",
+}
+
+
+def _candidate_member_name(value: str) -> str:
+    try:
+        return _safe_member_name(value)
+    except UnsafeArchiveError as exc:
+        raise ManifestVerificationError("生产恢复候选manifest包含越界路径") from exc
+
+
+def _prepare_clean_production_candidate(
+    extracted: Path, manifest: dict, install_root: Path,
+) -> tuple[Path, dict]:
+    """Project verified archive members into a separate production install tree."""
+    install_root.mkdir()
+    clean_files = []
+    stripped_roots = set()
+    directories = _MANAGED_DIRECTORY_PATHS - {"logs"}
+    installed_sources = set()
+    installed_files = set()
+    installed_paths = set()
+
+    for item in manifest["files"]:
+        row = dict(item)
+        if not row.get("present"):
+            clean_files.append(row)
+            continue
+        archive_path = _candidate_member_name(row.get("path"))
+        source_rel = str(row.get("source_rel") or "")
+        entry_type = row.get("entry_type")
+        if source_rel.startswith("generated:"):
+            if entry_type != "file" or _GENERATED_METADATA_PATHS.get(source_rel) != archive_path:
+                raise ManifestVerificationError(f"生产恢复候选包含未知生成条目: {archive_path}")
+            clean_files.append(row)
+            continue
+
+        normalized = _candidate_member_name(source_rel)
+        tier = _classify(normalized)
+        if tier == "excluded":
+            root, expected_tier = next(
+                ((root, kind) for root, kind in _LEGACY_MANAGED_TIERS.items()
+                 if normalized.startswith(f"{root}/")),
+                (None, None),
+            )
+            if (
+                root is None
+                or archive_path != _archive_path_for(normalized, expected_tier)
+                or row.get("kind") != expected_tier
+                or entry_type not in {"file", "directory"}
+            ):
+                raise ManifestVerificationError(f"生产恢复候选包含无法确认的排除条目: {normalized}")
+            stripped_roots.add(root)
+            if normalized.startswith("pushed_plans/return_only/"):
+                stripped_roots.add("pushed_plans/return_only")
+            continue
+        if tier not in {"required_core", "business_state", "evidence", "diagnostics"}:
+            raise ManifestVerificationError(f"生产恢复候选包含未知条目: {normalized}")
+        if archive_path != _archive_path_for(normalized, tier):
+            raise ManifestVerificationError(f"生产恢复候选归档路径不匹配: {normalized}")
+
+        src = extracted / PurePosixPath(archive_path)
+        dst = install_root / PurePosixPath(archive_path)
+        if src.is_symlink() or src.is_junction():
+            raise ManifestVerificationError(f"生产恢复候选条目不是普通路径: {normalized}")
+        if entry_type == "directory":
+            if normalized not in directories or not src.is_dir():
+                raise ManifestVerificationError(f"生产恢复候选目录缺失或无效: {normalized}")
+            dst.mkdir(parents=True, exist_ok=True)
+        elif entry_type == "file":
+            if (
+                normalized in _MANAGED_DIRECTORY_PATHS
+                or not src.is_file()
+                or src.stat().st_size != int(row.get("bytes") or 0)
+                or sha256_file(src) != row.get("sha256")
+            ):
+                raise ManifestVerificationError(f"生产恢复候选文件缺失或无效: {normalized}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst, follow_symlinks=False)
+            installed_files.add(normalized)
+            installed_paths.add(archive_path)
+        else:
+            raise ManifestVerificationError(f"生产恢复候选条目类型无效: {normalized}")
+        installed_sources.add(normalized)
+        clean_files.append(row)
+
+    # Preserve an empty managed group rather than leaving newer target files active.
+    for root in sorted(stripped_roots, key=lambda value: (-value.count("/"), value)):
+        if any(path == root or path.startswith(f"{root}/") for path in installed_sources):
+            continue
+        tier = _classify(root)
+        archive_path = _archive_path_for(root, tier)
+        (install_root / PurePosixPath(archive_path)).mkdir(parents=True, exist_ok=True)
+        clean_files.append({
+            "path": archive_path, "source_rel": root, "kind": tier, "required": False,
+            "present": True, "status": "captured", "entry_type": "directory", "bytes": 0, "sha256": None,
+        })
+        installed_sources.add(root)
+
+    missing = sorted(set(RUNTIME_BACKUP_SPEC["required_core"]) - installed_files)
+    if missing:
+        raise ManifestVerificationError("生产恢复候选缺少核心文件: " + ", ".join(missing))
+    actual = {path.relative_to(install_root).as_posix() for path in install_root.rglob("*") if path.is_file()}
+    if actual != installed_paths:
+        raise ManifestVerificationError("生产恢复洁净候选文件集合与manifest不一致")
+    return install_root, {**manifest, "files": clean_files}
+
+
 def _verify_switched_production_state(data_root: Path, manifest: dict, mappings) -> None:
     destinations = {destination for _, destination in mappings}
     managed_files = {
@@ -538,10 +657,12 @@ def restore_to_production(
         candidate = restore_runtime_backup(
             archive_path,
             checksum_path=checksum_path,
-            destination=restored_root,
+            destination=restored_root / "extracted",
         )
-        restored = Path(candidate["path"])
-        mappings = _production_mappings(restored, candidate["manifest"], data_root)
+        install_root, clean_manifest = _prepare_clean_production_candidate(
+            Path(candidate["path"]), candidate["manifest"], restored_root / "install",
+        )
+        mappings = _production_mappings(install_root, clean_manifest, data_root)
         pre_backup = create_runtime_backup(
             output_dir=pre_output,
             project_root=project,
@@ -590,7 +711,7 @@ def restore_to_production(
                     installed.append((destination, sidecars))
                     if switch_hook is not None:
                         switch_hook(source, destination, index)
-                _verify_switched_production_state(data_root, candidate["manifest"], mappings)
+                _verify_switched_production_state(data_root, clean_manifest, mappings)
             except BaseException:
                 for path, sidecars in reversed(installed):
                     for sidecar in sidecars:
