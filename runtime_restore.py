@@ -168,6 +168,8 @@ def verify_restored_runtime(root: str | Path) -> dict:
     restored = Path(root)
     manifest = _load_private_manifest(restored)
     expected_files = {"manifest.json"}
+    archive_paths = set()
+    present_sources = set()
     sqlite_ok = True
     json_ok = True
     verified_count = 0
@@ -175,6 +177,9 @@ def verify_restored_runtime(root: str | Path) -> dict:
 
     for item in manifest["files"]:
         archive_path = _safe_member_name(item.get("path"))
+        if archive_path in archive_paths:
+            raise ManifestVerificationError(f"manifest归档路径重复: {archive_path}")
+        archive_paths.add(archive_path)
         target = restored / PurePosixPath(archive_path)
         if not item.get("present"):
             if target.exists():
@@ -182,12 +187,18 @@ def verify_restored_runtime(root: str | Path) -> dict:
                     f"manifest标记缺失但恢复目录存在: {archive_path}"
                 )
             continue
+        source_rel = str(item.get("source_rel") or "")
+        if source_rel in present_sources:
+            raise ManifestVerificationError(f"manifest源路径重复: {source_rel}")
+        present_sources.add(source_rel)
+        if target.is_symlink() or target.is_junction():
+            raise ManifestVerificationError(f"恢复条目不是普通路径: {archive_path}")
         if item.get("entry_type") == "directory":
             if not target.is_dir():
                 raise ManifestVerificationError(f"恢复目录缺失: {archive_path}")
             continue
         expected_files.add(archive_path)
-        if not target.is_file():
+        if item.get("entry_type") != "file" or not target.is_file():
             raise ManifestVerificationError(f"恢复文件缺失: {archive_path}")
         actual_bytes = target.stat().st_size
         if actual_bytes != int(item.get("bytes") or 0):
@@ -401,9 +412,50 @@ def _production_mappings(restored: Path, manifest: dict, data_root: Path):
     mappings = []
     for root in roots:
         candidate = _candidate_path(restored, root)
-        if candidate.exists():
-            mappings.append((candidate, data_root / PurePosixPath(root)))
+        if not candidate.exists():
+            raise ManifestVerificationError(f"恢复候选路径缺失: {root}")
+        mappings.append((candidate, data_root / PurePosixPath(root)))
     return mappings
+
+
+def _verify_switched_production_state(data_root: Path, manifest: dict, mappings) -> None:
+    destinations = {destination for _, destination in mappings}
+    managed_files = {
+        root: set() for root in ("pushed_plans", "price_calendar", "payloads", "logs/rounds")
+        if data_root / PurePosixPath(root) in destinations
+    }
+    for item in manifest["files"]:
+        source_rel = str(item.get("source_rel") or "")
+        if not item.get("present") or source_rel.startswith("generated:"):
+            continue
+        relative = _safe_member_name(source_rel)
+        dest = data_root / PurePosixPath(relative)
+        if dest.is_symlink() or dest.is_junction():
+            raise ManifestVerificationError(f"活动恢复条目不是普通路径: {relative}")
+        if item.get("entry_type") == "directory":
+            if not dest.is_dir():
+                raise ManifestVerificationError(f"活动恢复目录缺失: {relative}")
+            continue
+        if (
+            item.get("entry_type") != "file"
+            or not dest.is_file()
+            or dest.stat().st_size != int(item.get("bytes") or 0)
+            or sha256_file(dest) != item.get("sha256")
+        ):
+            raise ManifestVerificationError(f"活动恢复文件与manifest不一致: {relative}")
+        for root, files in managed_files.items():
+            if relative.startswith(f"{root}/"):
+                files.add(relative)
+
+    for root, expected in managed_files.items():
+        actual = set()
+        for path in (data_root / PurePosixPath(root)).rglob("*"):
+            if path.is_symlink() or path.is_junction():
+                raise ManifestVerificationError(f"活动恢复目录含链接: {root}")
+            if path.is_file():
+                actual.add(path.relative_to(data_root).as_posix())
+        if actual != expected:
+            raise ManifestVerificationError(f"活动恢复文件集合与manifest不一致: {root}")
 
 
 def _remove_path(path: Path) -> None:
@@ -538,6 +590,7 @@ def restore_to_production(
                     installed.append((destination, sidecars))
                     if switch_hook is not None:
                         switch_hook(source, destination, index)
+                _verify_switched_production_state(data_root, candidate["manifest"], mappings)
             except BaseException:
                 for path, sidecars in reversed(installed):
                     for sidecar in sidecars:

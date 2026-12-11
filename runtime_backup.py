@@ -72,6 +72,7 @@ RUNTIME_BACKUP_SPEC = {
     ),
     "excluded_exact": (
         "backup_status.json",
+        "ops_alert_state.json",
         "basket.log",
         "debug_response.json",
         "form_normalization_baseline_before_ux31.json",
@@ -99,21 +100,28 @@ RUNTIME_BACKUP_SPEC = {
     ),
     "excluded_prefixes": (
         "cache",
+        "pii_scrub_backups",
         "snapshots",
+        "ui-smoke-artifacts",
         "ux31_preview",
     ),
     "excluded_patterns": (
         "*.lock",
         "*.bak",
-        "*.bak.*",
         "*.tmp",
-        "*.partial-*",
-        "snapshot*.json",
-        "*_diff.json",
     ),
 }
 
 _ROUND_LOG_PATTERN = re.compile(r"^(\d{8})\.log$")
+_TIMESTAMPED_COPY_PATTERN = re.compile(r"\.(?:json|yaml|yml|log|jsonl|txt)\.bak\.[0-9][0-9T_-]*$")
+_INTERRUPTED_WRITE_PATTERN = re.compile(r"\.(?:partial-|restore-|tmp-)[0-9a-fA-F]+$")
+_MANAGED_JSON_DIRECTORIES = {
+    "price_calendar": "business_state",
+    "pushed_plans": "business_state",
+    "pushed_plans/return_only": "business_state",
+    "payloads": "evidence",
+}
+_MANAGED_DIRECTORY_PATHS = frozenset((*_MANAGED_JSON_DIRECTORIES, "logs", "logs/rounds"))
 
 
 class RuntimeBackupError(RuntimeError):
@@ -182,25 +190,41 @@ def _matches_pattern(relative: str, pattern: str) -> bool:
 
 def _classify(relative: str) -> str | None:
     value = relative.strip("/")
-    top = value.split("/", 1)[0]
+    parts = value.split("/")
+    top = parts[0]
     if value in _MANAGED_SQLITE_SIDECARS or value in RUNTIME_BACKUP_SPEC["excluded_exact"]:
         return "excluded"
     if top in RUNTIME_BACKUP_SPEC["excluded_prefixes"]:
         return "excluded"
-    if any(_matches_pattern(value, pattern) for pattern in RUNTIME_BACKUP_SPEC["excluded_patterns"]):
+    if any(
+        part.endswith((".tmp", ".lock", ".bak"))
+        or _TIMESTAMPED_COPY_PATTERN.search(part)
+        or (part.startswith(".") and _INTERRUPTED_WRITE_PATTERN.search(part))
+        for part in parts
+    ):
         return "excluded"
     if value in RUNTIME_BACKUP_SPEC["required_core"]:
         return "required_core"
-    for configured in RUNTIME_BACKUP_SPEC["business_state"]:
-        if value == configured or value.startswith(f"{configured}/"):
-            return "business_state"
-    for configured in RUNTIME_BACKUP_SPEC["evidence"]:
-        if value == configured or value.startswith(f"{configured}/"):
-            return "evidence"
-    if value == "logs":
-        return "evidence_parent"
+    if value in RUNTIME_BACKUP_SPEC["business_state"] and value not in _MANAGED_JSON_DIRECTORIES:
+        return "business_state"
     if value in RUNTIME_BACKUP_SPEC["diagnostics"]:
         return "diagnostics"
+    if value == "logs":
+        return "evidence_parent"
+
+    parent, _, leaf = value.rpartition("/")
+    if value in _MANAGED_JSON_DIRECTORIES:
+        return _MANAGED_JSON_DIRECTORIES[value]
+    if parent in _MANAGED_JSON_DIRECTORIES and not leaf.startswith(".") and leaf.endswith(".json"):
+        return _MANAGED_JSON_DIRECTORIES[parent]
+    if value == "logs/rounds" or (parent == "logs/rounds" and _is_valid_dated_round_log(leaf)):
+        return "evidence"
+
+    if len(parts) == 1 and (
+        re.fullmatch(r"snapshot.*\.json|.*_diff\.json", value)
+        or re.fullmatch(r"subscriptions\.json\.(?:bak\..+|backup-[0-9T_-]+)", value)
+    ):
+        return "excluded"
     return None
 
 
@@ -228,6 +252,8 @@ def _relative_paths(data_root: Path) -> list[tuple[Path, str, bool]]:
             path = current_path / name
             relative = path.relative_to(data_root).as_posix()
             rows.append((path, relative, True))
+            if path.is_symlink() or path.is_junction():
+                directories.remove(name)
         for name in sorted(files):
             path = current_path / name
             relative = path.relative_to(data_root).as_posix()
@@ -235,14 +261,23 @@ def _relative_paths(data_root: Path) -> list[tuple[Path, str, bool]]:
     return rows
 
 
-def _round_log_selected(relative: str, *, today, round_log_days: int) -> bool:
-    name = PurePosixPath(relative).name
+def _dated_round_log(name: str):
     match = _ROUND_LOG_PATTERN.fullmatch(name)
-    if match is None or round_log_days <= 0:
-        return False
+    if match is None:
+        return None
     try:
-        observed_day = datetime.strptime(match.group(1), "%Y%m%d").date()
+        return datetime.strptime(match.group(1), "%Y%m%d").date()
     except ValueError:
+        return None
+
+
+def _is_valid_dated_round_log(name: str) -> bool:
+    return _dated_round_log(name) is not None
+
+
+def _round_log_selected(relative: str, *, today, round_log_days: int) -> bool:
+    observed_day = _dated_round_log(PurePosixPath(relative).name)
+    if observed_day is None or round_log_days <= 0:
         return False
     cutoff = today - timedelta(days=max(0, int(round_log_days) - 1))
     return cutoff <= observed_day <= today
@@ -283,10 +318,17 @@ def scan_runtime_state(
         if path.is_symlink():
             unknown.append(f"{relative} (symlink)")
             continue
-        if tier != "excluded":
-            for configured in RUNTIME_BACKUP_SPEC["business_state"]:
-                if relative == configured or relative.startswith(f"{configured}/"):
-                    present_configured.add(configured)
+        if tier == "excluded":
+            continue
+        if path.is_junction():
+            unknown.append(f"{relative} (junction)")
+            continue
+        if is_directory != (relative in _MANAGED_DIRECTORY_PATHS) or (not is_directory and not path.is_file()):
+            unknown.append(relative)
+            continue
+        for configured in RUNTIME_BACKUP_SPEC["business_state"]:
+            if relative == configured or relative.startswith(f"{configured}/"):
+                present_configured.add(configured)
 
         include = False
         if tier in {"required_core", "business_state"}:
@@ -711,6 +753,38 @@ def _refresh_copied_entries(
     return entries
 
 
+def _verify_staged_manifest_completeness(
+    staging: Path, selected: list[CaptureItem], manifest: dict,
+) -> None:
+    error = "归档暂存文件集合与manifest不一致"
+    files = [item for item in selected if not item.is_directory]
+    expected = {item.archive_path: (item.source_rel, item.kind) for item in files}
+    if len(expected) != len(files) or any(
+        item.archive_path != _archive_path_for(item.source_rel, item.kind) for item in files
+    ):
+        raise RuntimeStateValidationError(error)
+    for name in ("prices.db", "observations.sqlite3", "api_usage.json"):
+        if expected.get(f"core_snapshot/{name}") != (name, "required_core"):
+            raise RuntimeStateValidationError(error)
+    expected["core_snapshot/snapshot_manifest.json"] = ("generated:snapshot_manifest.json", "core_metadata")
+    for name in manifest["replay"].get("source_report_sha256", {}):
+        expected[f"replay/{name}"] = (f"generated:{name}", "replay_evidence")
+
+    rows = manifest["files"]
+    paths = [item["path"] for item in rows]
+    sources = [item["source_rel"] for item in rows if item["present"]]
+    declared = {item["path"]: (item["source_rel"], item["kind"]) for item in rows
+                if item["present"] and item["entry_type"] == "file"}
+    actual = set()
+    for path in staging.rglob("*"):
+        if path.is_symlink() or path.is_junction():
+            raise RuntimeStateValidationError(error)
+        if path.is_file() and path != staging / "manifest.json":
+            actual.add(path.relative_to(staging).as_posix())
+    if len(paths) != len(set(paths)) or len(sources) != len(set(sources)) or declared != expected or actual != expected.keys():
+        raise RuntimeStateValidationError(error)
+
+
 def _atomic_text(path: Path, content: str, *, mode: int = 0o600) -> None:
     temporary = path.with_name(f".{path.name}.partial-{uuid4().hex}")
     try:
@@ -826,6 +900,7 @@ def _capture_phase_a(
             project_root=project_root,
             files=sorted(entries, key=lambda item: item["path"]),
         )
+        _verify_staged_manifest_completeness(staging, inventory["selected"], payload)
         _write_manifest(staging / "manifest.json", payload)
     return payload
 
@@ -878,7 +953,7 @@ def _capture_forensic(staging: Path, data: Path, backup_id: str, created_at_utc:
     issues = []
     with ExitStack() as locks:
         for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml",
-                     "backup_status.json", "delivery_receipts.json", "low_price_notice_state.json"):
+                     "backup_status.json", "ops_alert_state.json", "delivery_receipts.json", "low_price_notice_state.json"):
             path = data / name
             lock = path.with_name(path.name + ".lock")
             _reject_forensic_links(path)
@@ -1110,9 +1185,11 @@ def create_runtime_backup(
         manifest["replay"] = replay
         manifest["files"] = sorted(manifest["files"], key=lambda item: item["path"])
         _write_manifest(staging / "manifest.json", manifest)
+        _verify_staged_manifest_completeness(staging, inventory["selected"], manifest)
 
         if before_archive is not None:
             before_archive(staging)
+            _verify_staged_manifest_completeness(staging, inventory["selected"], manifest)
         archive, checksum, archive_hash = _publish_archive(
             staging,
             output,
