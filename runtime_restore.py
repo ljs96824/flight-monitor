@@ -178,7 +178,8 @@ def verify_restored_runtime(root: str | Path) -> dict:
     total_bytes = 0
 
     for item in manifest["files"]:
-        archive_path = _safe_member_name(item.get("path"))
+        archive_path = (_safe_member_name(item.get("path")) if item.get("present")
+                        else _candidate_member_name(item.get("path")))
         if archive_path in archive_paths:
             raise ManifestVerificationError(f"manifest归档路径重复: {archive_path}")
         archive_paths.add(archive_path)
@@ -440,6 +441,34 @@ def _candidate_member_name(value: str) -> str:
         raise ManifestVerificationError("生产恢复候选manifest包含越界路径") from exc
 
 
+_NON_PRESENT_ROOTS = frozenset(
+    (*RUNTIME_BACKUP_SPEC["business_state"], *RUNTIME_BACKUP_SPEC["evidence"],
+     *RUNTIME_BACKUP_SPEC["diagnostics"])
+)
+
+
+def _normalize_non_present(row: dict) -> dict:
+    archive_path = _candidate_member_name(row.get("path"))
+    relative = _candidate_member_name(str(row.get("source_rel") or ""))
+    tier = _classify(relative)
+    if relative not in _NON_PRESENT_ROOTS or tier not in {"business_state", "evidence", "diagnostics"}:
+        raise ManifestVerificationError(f"不允许声明缺席的运行状态: {relative}")
+    if archive_path != _archive_path_for(relative, tier):
+        raise ManifestVerificationError(f"缺席条目归档路径不匹配: {relative}")
+    entry_type = "directory" if relative in _MANAGED_DIRECTORY_PATHS else "file"
+    if row.get("entry_type") not in (None, entry_type):
+        raise ManifestVerificationError(f"缺席条目类型不匹配: {relative}")
+
+    # Legacy optional tiers may have been disabled, not absent at capture time.
+    status = row.get("status")
+    if status in (None, ""):
+        status = "absent" if tier == "business_state" else "omitted_by_config"
+    if status != "absent" and not (status == "omitted_by_config" and tier in {"evidence", "diagnostics"}):
+        raise ManifestVerificationError(f"缺席条目状态无效: {relative}")
+    return {**row, "source_rel": relative, "path": archive_path, "kind": tier,
+            "entry_type": entry_type, "present": False, "status": status}
+
+
 def _prepare_clean_production_candidate(
     extracted: Path, manifest: dict, install_root: Path,
 ) -> tuple[Path, dict]:
@@ -451,10 +480,15 @@ def _prepare_clean_production_candidate(
     installed_sources = set()
     installed_files = set()
     installed_paths = set()
+    non_present = set()
 
     for item in manifest["files"]:
         row = dict(item)
         if not row.get("present"):
+            row = _normalize_non_present(row)
+            if row["source_rel"] in non_present:
+                raise ManifestVerificationError(f"缺席条目重复: {row['source_rel']}")
+            non_present.add(row["source_rel"])
             clean_files.append(row)
             continue
         archive_path = _candidate_member_name(row.get("path"))
@@ -528,6 +562,18 @@ def _prepare_clean_production_candidate(
         })
         installed_sources.add(root)
 
+    # Resolve whole groups only after projecting legacy temporary-only directories.
+    installed_roots = {_top_source_root(source) for source in installed_sources}
+    conflicts = non_present & installed_roots
+    if conflicts:
+        raise ManifestVerificationError("恢复组同时存在与缺席: " + ", ".join(sorted(conflicts)))
+    for relative in RUNTIME_BACKUP_SPEC["business_state"]:
+        if relative not in installed_roots and relative not in non_present:
+            clean_files.append(_normalize_non_present({
+                "source_rel": relative, "path": _archive_path_for(relative, "business_state"),
+                "required": False, "status": "absent", "bytes": None, "sha256": None,
+            }))
+
     missing = sorted(set(RUNTIME_BACKUP_SPEC["required_core"]) - installed_files)
     if missing:
         raise ManifestVerificationError("生产恢复候选缺少核心文件: " + ", ".join(missing))
@@ -537,7 +583,36 @@ def _prepare_clean_production_candidate(
     return install_root, {**manifest, "files": clean_files}
 
 
-def _verify_switched_production_state(data_root: Path, manifest: dict, mappings) -> None:
+def _check_local_path(path: Path) -> None:
+    if path.is_symlink() or path.is_junction():
+        raise ManifestVerificationError(f"恢复目标包含链接: {path.name}")
+
+
+def _local_state(path: Path, *, fingerprint: bool):
+    """Reject links before descending. Large logs only need a cheap drift check."""
+    _check_local_path(path)
+    if not path.exists():
+        return None
+    if path.is_dir():
+        children = {}
+        for child in path.iterdir():
+            value = _local_state(child, fingerprint=fingerprint)
+            if fingerprint:
+                children[child.name] = value
+        return children
+    if not path.is_file():
+        raise ManifestVerificationError(f"恢复目标不是普通文件: {path.name}")
+    if fingerprint:
+        info = path.stat()
+        return (info.st_size, sha256_file(path) if info.st_size <= 1_048_576 else info.st_mtime_ns)
+    return True
+
+
+def _verify_switched_production_state(data_root: Path, manifest: dict, mappings, preserved_untouched) -> None:
+    _check_local_path(data_root / "logs")
+    for path, before in preserved_untouched.items():
+        if _local_state(path, fingerprint=True) != before:
+            raise ManifestVerificationError(f"恢复期间保留项发生变化: {path.name}")
     destinations = {destination for _, destination in mappings}
     managed_files = {
         root: set() for root in ("pushed_plans", "price_calendar", "payloads", "logs/rounds")
@@ -545,12 +620,16 @@ def _verify_switched_production_state(data_root: Path, manifest: dict, mappings)
     }
     for item in manifest["files"]:
         source_rel = str(item.get("source_rel") or "")
-        if not item.get("present") or source_rel.startswith("generated:"):
+        if source_rel.startswith("generated:"):
             continue
         relative = _safe_member_name(source_rel)
         dest = data_root / PurePosixPath(relative)
         if dest.is_symlink() or dest.is_junction():
             raise ManifestVerificationError(f"活动恢复条目不是普通路径: {relative}")
+        if not item.get("present"):
+            if item["status"] == "absent" and dest.exists():
+                raise ManifestVerificationError(f"活动恢复缺席条目仍存在: {relative}")
+            continue
         if item.get("entry_type") == "directory":
             if not dest.is_dir():
                 raise ManifestVerificationError(f"活动恢复目录缺失: {relative}")
@@ -577,8 +656,42 @@ def _verify_switched_production_state(data_root: Path, manifest: dict, mappings)
             raise ManifestVerificationError(f"活动恢复文件集合与manifest不一致: {root}")
 
 
+def _preserve_pre_restore_conflict_log(
+    rollback_root: Path, pre_output: Path, restore_id: str,
+) -> tuple[Path | None, str | None]:
+    source = rollback_root / "api_usage_conflict.log"
+    _check_local_path(source)
+    if not source.exists():
+        return None, None
+    if not source.is_file():
+        raise ManifestVerificationError("付费冲突证据不是普通文件")
+    target = pre_output / f"pre-restore-api_usage_conflict-{restore_id}.log"
+    temporary = target.with_name(f".{target.name}.partial-{uuid4().hex}")
+    if os.path.lexists(target):
+        raise RestoreDestinationExists("付费冲突证据目标已存在")
+    published = False
+    output = temporary.open("xb")
+    try:
+        with output, source.open("rb") as original:
+            shutil.copyfileobj(original, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+        published = True
+        digest = sha256_file(target)
+        if digest != sha256_file(source):
+            raise ManifestVerificationError("付费冲突证据副本SHA256不匹配")
+        return target, digest
+    except BaseException:
+        (target if published else temporary).unlink(missing_ok=True)
+        raise
+
+
 def _remove_path(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
+    if path.is_junction():
+        path.rmdir()
+    elif path.is_dir() and not path.is_symlink():
         shutil.rmtree(path)
     elif path.exists() or path.is_symlink():
         path.unlink()
@@ -689,7 +802,26 @@ def restore_to_production(
         with ExitStack() as locks:
             for target in lock_targets:
                 locks.enter_context(file_lock(target))
+            _check_local_path(data_root / "logs")
+            preserved = [data_root / "backup_status.json", data_root / "ops_alert_state.json"]
+            absent_targets = []
+            for item in clean_manifest["files"]:
+                if not item.get("present"):
+                    path = data_root / PurePosixPath(item["source_rel"])
+                    if item["status"] == "absent":
+                        absent_targets.append(path)
+                    else:
+                        preserved.append(path)
+            preserved_untouched = {p: _local_state(p, fingerprint=True) for p in preserved}
+            evacuated = []
             try:
+                for destination in absent_targets:
+                    if _local_state(destination, fingerprint=False) is not None:
+                        rollback = rollback_root / destination.relative_to(data_root)
+                        rollback.parent.mkdir(parents=True, exist_ok=True)
+                        os.replace(destination, rollback)
+                        moved.append((rollback, destination))
+                    evacuated.append(destination)
                 for index, (source, destination) in enumerate(mappings):
                     relative = destination.relative_to(data_root)
                     sidecars = _sqlite_sidecars(destination) if relative.as_posix() in SQLITE_FILENAMES else ()
@@ -711,12 +843,19 @@ def restore_to_production(
                     installed.append((destination, sidecars))
                     if switch_hook is not None:
                         switch_hook(source, destination, index)
-                _verify_switched_production_state(data_root, clean_manifest, mappings)
+                _verify_switched_production_state(data_root, clean_manifest, mappings, preserved_untouched)
+                preserved_conflict, preserved_conflict_sha256 = _preserve_pre_restore_conflict_log(
+                    rollback_root, pre_output, restore_id,
+                )
             except BaseException:
                 for path, sidecars in reversed(installed):
                     for sidecar in sidecars:
                         _remove_path(sidecar)
                     _remove_path(path)
+                # Never remove an original whose evacuation itself failed.
+                for path in evacuated:
+                    if os.path.lexists(path):
+                        _remove_path(path)
                 for rollback, destination in reversed(moved):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(rollback, destination)
@@ -732,6 +871,8 @@ def restore_to_production(
         "exit_code": 0,
         "pre_restore_backup_id": pre_backup["backup_id"],
         "rollback_path": str(rollback_root),
+        "preserved_conflict_log_path": str(preserved_conflict) if preserved_conflict else None,
+        "preserved_conflict_log_sha256": preserved_conflict_sha256,
         "production_state_changed": True,
         "real_api_calls": 0,
     }
