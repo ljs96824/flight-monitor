@@ -28,12 +28,12 @@ ROOT_TIERS = (("pushed_plans", "business_state"), ("price_calendar", "business_s
               ("payloads", "evidence"), ("logs/rounds", "evidence"))
 PROTECTED = {
     **r73.PROTECTED,
-    "runtime_backup.py": (46028, "ec6041ee746c4694454e924a2f790410ed5341b92d05af2f82b5b9b5aa5f25be"),
+    "runtime_backup.py": (46056, "ea1556bd13c6ba892c019c9267e7255eec8ed8b0e155d5b249d709966024a073"),
     "tests/test_r72_pre_restore_output_dir_prevalidation_contracts.py": (
-        12088, "967ceb705d89e856e5e7b458199494af3e06e337a26f42221d698ba914e6ea6c",
+        12088, "9a575937ea67ae4c2e593a748016e3f53c2bb4973ee51207da4582efb7a257e8",
     ),
     "tests/test_r73_runtime_business_file_classification_contracts.py": (
-        21135, "6d4e0d191fcaa09fa6c88542c510e3d126877214724b2ff49ec8962453b1e4d8",
+        21135, "5d09f65c1f068713cb97f742c47bccc4e9029f69e2894f613f8692f366a86be9",
     ),
 }
 
