@@ -36,7 +36,7 @@ def _read_yaml_mapping(path: str | Path, *, label: str) -> dict:
         payload = yaml.safe_load(target.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise RuntimeConfigError(f"{label}不存在: {target}") from exc
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError) as exc:
         raise RuntimeConfigError(
             f"{label}读取失败: {target} ({type(exc).__name__})"
         ) from exc
@@ -52,51 +52,72 @@ def _require_mapping(payload: dict, key: str, *, label: str) -> dict:
     return value
 
 
+def _is_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_iso_date(value: object, *, allow_time: bool = False) -> bool:
+    # PyYAML may already have converted an unquoted scalar to date or datetime.
+    if isinstance(value, date):
+        return allow_time or not isinstance(value, datetime)
+    if not isinstance(value, str) or not value or value != value.strip():
+        return False
+    try:
+        if allow_time:
+            datetime.fromisoformat(value)
+        else:
+            date.fromisoformat(value)
+    except (ValueError, OverflowError):
+        return False
+    return True
+
+
 def validate_runtime_config(payload: dict) -> None:
+    if not isinstance(payload, dict):
+        raise RuntimeConfigError("runtime根节点必须是对象")
     budgets = _require_mapping(payload, "source_quota_budget", label="runtime")
     juhe = _require_mapping(budgets, "juhe", label="runtime.source_quota_budget")
+    prefix = "runtime.source_quota_budget.juhe"
     packs = juhe.get("packs")
     if not isinstance(packs, list) or not packs:
-        raise RuntimeConfigError("runtime.source_quota_budget.juhe.packs必须是非空数组")
+        raise RuntimeConfigError(f"{prefix}.packs必须是非空数组")
     for index, pack in enumerate(packs):
+        path = f"{prefix}.packs[{index}]"
         if not isinstance(pack, dict):
-            raise RuntimeConfigError(f"runtime juhe pack[{index}]必须是对象")
-        if not str(pack.get("id") or "").strip() or int(pack.get("added") or 0) <= 0:
-            raise RuntimeConfigError(f"runtime juhe pack[{index}]缺少有效id/added")
-        try:
-            date.fromisoformat(str(pack.get("added_at") or ""))
-        except ValueError as exc:
-            raise RuntimeConfigError(
-                f"runtime juhe pack[{index}].added_at必须是ISO日期"
-            ) from exc
+            raise RuntimeConfigError(f"{path}必须是对象")
+        pack_id = pack.get("id")
+        if not isinstance(pack_id, str) or not pack_id.strip():
+            raise RuntimeConfigError(f"{path}.id必须是非空字符串")
+        added = pack.get("added")
+        if not _is_integer(added) or added <= 0:
+            raise RuntimeConfigError(f"{path}.added必须是正整数")
+        if not _is_iso_date(pack.get("added_at")):
+            raise RuntimeConfigError(f"{path}.added_at必须是ISO日期")
 
-    reconciliation = juhe.get("reconciliation")
-    if not isinstance(reconciliation, dict):
-        raise RuntimeConfigError("runtime juhe reconciliation必须是对象")
-    for key in ("checked_at", "console_remaining"):
-        if reconciliation.get(key) in (None, ""):
-            raise RuntimeConfigError(f"runtime juhe reconciliation缺少{key}")
-    try:
-        if int(reconciliation["console_remaining"]) < 0:
-            raise ValueError
-    except (TypeError, ValueError) as exc:
-        raise RuntimeConfigError("runtime juhe console_remaining必须是非负整数") from exc
+    reconciliation = _require_mapping(juhe, "reconciliation", label=prefix)
+    path = f"{prefix}.reconciliation"
+    if not _is_iso_date(reconciliation.get("checked_at"), allow_time=True):
+        raise RuntimeConfigError(f"{path}.checked_at必须是ISO日期或时间")
+    for key in ("console_remaining", "console_used", "local_ledger_used"):
+        value = reconciliation.get(key)
+        if key != "console_remaining" and value is None:
+            continue
+        if not _is_integer(value) or value < 0:
+            raise RuntimeConfigError(f"{path}.{key}必须是非负整数")
+    adjustment = reconciliation.get("unrecorded_usage_adjustment")
+    if adjustment is not None and not _is_integer(adjustment):
+        raise RuntimeConfigError(f"{path}.unrecorded_usage_adjustment必须是整数")
 
-    reserve = juhe.get("reserve")
-    if not isinstance(reserve, dict):
-        raise RuntimeConfigError("runtime juhe reserve必须是对象")
-    try:
-        datetime.fromisoformat(str(reserve.get("epoch_started_at") or ""))
-        date.fromisoformat(str(reserve.get("target_date") or ""))
-    except ValueError as exc:
-        raise RuntimeConfigError(
-            "runtime juhe reserve必须含ISO epoch_started_at与target_date"
-        ) from exc
+    reserve = _require_mapping(juhe, "reserve", label=prefix)
+    if not _is_iso_date(reserve.get("epoch_started_at"), allow_time=True):
+        raise RuntimeConfigError(f"{prefix}.reserve.epoch_started_at必须是ISO日期或时间")
+    if not _is_iso_date(reserve.get("target_date")):
+        raise RuntimeConfigError(f"{prefix}.reserve.target_date必须是ISO日期")
 
     if not isinstance(payload.get("RESEARCH_BASKET_ENABLED"), bool):
         raise RuntimeConfigError("runtime.RESEARCH_BASKET_ENABLED必须是布尔值")
-    strategy = str(payload.get("RESEARCH_BASKET_STRATEGY") or "").strip().lower()
-    if strategy not in {"cohort_v2", "legacy"}:
+    strategy = payload.get("RESEARCH_BASKET_STRATEGY")
+    if not isinstance(strategy, str) or strategy.strip().lower() not in {"cohort_v2", "legacy"}:
         raise RuntimeConfigError("runtime.RESEARCH_BASKET_STRATEGY无效")
     if not isinstance(payload.get("paused_research_routes"), list):
         raise RuntimeConfigError("runtime.paused_research_routes必须是数组")

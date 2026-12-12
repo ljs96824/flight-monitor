@@ -48,7 +48,7 @@ PROTECTED = {
     "readonly_snapshot.py": (8707, "58b95b03e959352b0678383953848e78b4024e562e8b0828e36fcf6b73b49b94"),
     "backup_status.py": (16559, "87fb848baf81742b354576938207f40610462d90418f83a43581afa036c3921f"),
     "collection_singleflight.py": (12419, "58522eb952d72bddf858a51144544b74a9e177c4eb347884194417a8515100e9"),
-    "config_loader.py": (7067, "6c466dd43426947f6cd58e98fa4cfa9b416bf1f025cd77cb87da1e859d23f315"),
+    "config_loader.py": (8088, "198f15c61fc21a7a04c4b0974dbf0a2d42ff6ab6c26426d531e2e14311dc52a0"),
     "storage.py": (47792, "551a7a08964f49dc93e60eb25a6c9b78519b1244805d4408ae47b9a88673f4c3"),
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "web_form.py": (129348, "fe4d5b1ba3090812cd3b4037f653a3eedcb265c9f73d9559788964355570f689"),
@@ -58,7 +58,7 @@ PROTECTED = {
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
     "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "11254c19169c73c669545d9b52956a5f5ff7df918c3c4bbf109ad17cff061566"),
+    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "2bb05e5337ebd886c159166c53ed007e1669fe06c3da1e5e8f4f7dd1571f2bee"),
 }
 
 

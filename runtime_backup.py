@@ -450,7 +450,7 @@ def _strict_yaml(path: Path):
         import yaml
 
         payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError) as exc:
         raise RuntimeStateValidationError(
             f"YAML解析失败: {path.name}: {type(exc).__name__}"
         ) from exc
