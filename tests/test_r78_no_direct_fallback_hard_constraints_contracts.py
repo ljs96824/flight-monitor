@@ -23,7 +23,7 @@ MESSAGE = "未找到直飞航班，以下为中转参考方案"
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
     "notifier.py": (671776, "c363beaff923eb6fcabb00e1e10867649efe38463bf6b9ace82dc5250e6f2bbb"),
-    "web_form.py": (129348, "fe4d5b1ba3090812cd3b4037f653a3eedcb265c9f73d9559788964355570f689"),
+    "web_form.py": (129363, "aef3456323a370922347b2c0ca4bae673f055117b3b2c9be396d7ccbb29b1c01"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
     "form_pages.py": (75710, "9457582a91815293c986d301a9aa23401f3841ef6a57be2ef4863f5cc74b2220"),
     "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),

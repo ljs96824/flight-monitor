@@ -2098,6 +2098,7 @@ def build_subscription(form) -> dict:
         )
     else:
         companion_allows_redeye = parse_bool(form.get("allow_redeye", "false"))
+    baggage_value = (form.get("baggage") or "").strip() or "unknown"
     if explicit_companion_constraints:
         companion_constraints = explicit_companion_constraints
     elif parse_bool(form.get("companion_constraints_seed_present", "false")):
@@ -2113,7 +2114,7 @@ def build_subscription(form) -> dict:
                 "arrival_time_policy": arrival_time_policy,
                 "arrival_preference": form.get("arrival_preference"),
                 "prefer_daytime_arrival": prefer_daytime_arrival,
-                "baggage": form.get("baggage", "required"),
+                "baggage": baggage_value,
                 "refund_flexibility": refund_flexibility,
                 "mobility_limited": mobility_limited,
             }
@@ -2310,7 +2311,7 @@ def build_subscription(form) -> dict:
             "target_price_scope": target_price_scope,
             "date_flexibility_days": parse_int(form.get("date_flexibility"), 0),
             "transfer_policy": transfer_policy,
-            "checked_baggage_required": form.get("baggage", "required") == "required",
+            "checked_baggage_required": baggage_value == "required",
             "lcc_policy": lcc_policy,
             "same_day_round_trip": same_day_round_trip,
             "day_trip_period": day_trip_period if same_day_round_trip else "",
@@ -2479,7 +2480,7 @@ def build_subscription(form) -> dict:
             "arrival_time_policy": arrival_time_policy,
             "time_preference": time_mode,
             **time_constraints,
-            "baggage": form.get("baggage", "required"),
+            "baggage": baggage_value,
             "lcc_policy": lcc_policy,
             "origin_airport_preference": form.get("origin_airport_preference", "all"),
             "accept_overnight_transfer": accept_overnight_transfer,
