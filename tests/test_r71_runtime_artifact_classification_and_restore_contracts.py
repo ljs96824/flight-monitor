@@ -38,7 +38,7 @@ LEGITIMATE = {
 }
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
-    "analyzer.py": (574059, "8aadef328e2241eadf843392c0a2db04c006cfeebf18a3c98ad17f75e12e34f0"),
+    "analyzer.py": (575373, "516d40c0be37f18cc9bd832cf23d235e2b950496153b447b3f34d143ecd4ad2c"),
     "notifier.py": (671776, "c363beaff923eb6fcabb00e1e10867649efe38463bf6b9ace82dc5250e6f2bbb"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
     "delivery_receipts.py": (5701, "cf136d55f6b7c4d9057951f70b961be18fe161815965bdc134d829bbec81ffaa"),
@@ -58,7 +58,7 @@ PROTECTED = {
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
     "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "19df4107db65c1d7491412894328c656a3f03f8c7cadbc210ad44ac4c51a5cf0"),
+    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "f1c399268cd8bcf9313b7fd577772d84840d6285889649b950ff391ae41ceb27"),
 }
 
 

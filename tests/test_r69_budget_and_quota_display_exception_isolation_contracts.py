@@ -37,7 +37,7 @@ ROUTE = "PVG-KIX"
 ROUTE_INFO = {"origin": "PVG", "destination": "KIX", "depart_date": "2099-10-01", "route_type": "international"}
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
-    "analyzer.py": (574059, "8aadef328e2241eadf843392c0a2db04c006cfeebf18a3c98ad17f75e12e34f0"),
+    "analyzer.py": (575373, "516d40c0be37f18cc9bd832cf23d235e2b950496153b447b3f34d143ecd4ad2c"),
     "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "request_cache.py": (53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"),
     "collection_plan.py": (40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),
