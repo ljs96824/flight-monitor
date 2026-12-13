@@ -9421,8 +9421,15 @@ def _log_low_price_filter_rejections(
             break
 
 
+_MUST_DIRECT_POLICIES = {"must", "direct_only", "must_direct"}
+
+
+def _is_true_direct_flight(flight: dict) -> bool:
+    return max(_stops_count(flight), _inspect_connection_waits(flight)[0]) == 0
+
+
 def _apply_user_preferences(
-    flights: list[dict], preferences: dict | None
+    flights: list[dict], preferences: dict | None, *, _allow_no_direct_fallback: bool = True
 ) -> tuple[list[dict], list[dict], dict]:
     preferences = copy.deepcopy(preferences or {})
     baggage_required = is_checked_baggage_required(preferences)
@@ -9435,11 +9442,7 @@ def _apply_user_preferences(
     visible_target = _budget_visible_scope(target_scope, False)
     direct_only = preferences.get("direct_only", "flexible")
     transfer_policy = preferences.get("transfer_policy", "reasonable")
-    direct_required = direct_only in {"must", "direct_only", "must_direct"} or transfer_policy in {
-        "must",
-        "direct_only",
-        "must_direct",
-    }
+    direct_required = direct_only in _MUST_DIRECT_POLICIES or transfer_policy in _MUST_DIRECT_POLICIES
     red_eye = preferences.get("red_eye", "reject")
     departure_time_policy = preferences.get("departure_time_policy", "any")
     arrival_time_policy = preferences.get("arrival_time_policy", "any")
@@ -9526,7 +9529,7 @@ def _apply_user_preferences(
     if transfer_policy == "reasonable" and max_extra_duration_hours is None and max_total_duration_hours is None:
         max_extra_duration_hours = 6
 
-    direct_flights = [flight for flight in flights if _stops_count(flight) == 0]
+    direct_flights = [flight for flight in flights if _is_true_direct_flight(flight)]
     non_red_eye_flights = [flight for flight in flights if not _is_red_eye(flight)]
     cheapest_direct = _cheapest_price(direct_flights)
     cheapest_non_red_eye = _cheapest_price(non_red_eye_flights)
@@ -9549,10 +9552,8 @@ def _apply_user_preferences(
 
     kept = []
     excluded = []
-    direct_reference_candidates = []
     for flight in flights:
-        if refund_required:
-            flight = dict(flight)
+        flight = copy.deepcopy(flight)
         notes = list(flight.get("preference_notes") or [])
         penalties = list(flight.get("preference_penalties") or [])
         penalty = 0
@@ -9627,6 +9628,9 @@ def _apply_user_preferences(
                 excluded.append({**flight, "exclude_reason": eligibility["message"], "filter_reason_code": "need_baggage"})
                 continue
             if eligibility["state"] == "pending_confirmation":
+                if direct_required and stops > 0:
+                    excluded.append({**flight, "exclude_reason": "用户设置必须直飞"})
+                    continue
                 baggage_references.append({**flight, "reference_only": True, "pending_baggage_confirmation": True,
                                            "reference_reason": eligibility["message"],
                                            "filter_reason_code": "baggage_pending_confirmation"})
@@ -9656,10 +9660,7 @@ def _apply_user_preferences(
                     penalties.append(f"距离理想入手价¥{target_compare - target_price:,.0f}")
 
         if direct_required and stops > 0:
-            excluded_flight = {**flight, "exclude_reason": "用户设置必须直飞"}
-            excluded.append(excluded_flight)
-            if not refund_required:
-                direct_reference_candidates.append(flight)
+            excluded.append({**flight, "exclude_reason": "用户设置必须直飞"})
             continue
         if direct_only in {"flexible", "cheap_ok"} and stops > 0:
             penalty += 2 if direct_only == "flexible" else 1
@@ -9903,21 +9904,40 @@ def _apply_user_preferences(
 
     all_references = baggage_references + refund_references + connection_references
     if not kept:
-        if direct_required and not direct_flights and direct_reference_candidates and not all_references:
-            reference_flights = [
-                {
-                    **flight,
-                    "preference_reference": True,
-                    "preference_notes": list(flight.get("preference_notes") or [])
-                    + ["未找到直飞航班，以下为中转参考方案"],
+        if _allow_no_direct_fallback and direct_required and not direct_flights:
+            # 只放宽直飞要求。复筛中的待确认项不能再次降级为中转参考。
+            relaxed_prefs = copy.deepcopy(preferences)
+            if direct_only in _MUST_DIRECT_POLICIES:
+                relaxed_prefs["direct_only"] = "flexible"
+            if transfer_policy in _MUST_DIRECT_POLICIES:
+                relaxed_prefs["transfer_policy"] = "reasonable"
+            candidate_inputs = [copy.deepcopy(f) for f in flights if not f.get("reference_only")]
+            relaxed_kept, _, _ = _apply_user_preferences(
+                candidate_inputs, relaxed_prefs, _allow_no_direct_fallback=False
+            )
+            relaxed_kept, _ = _apply_lcc_policy(relaxed_kept, relaxed_prefs)
+            if relaxed_kept:
+                message = "未找到直飞航班，以下为中转参考方案"
+                no_direct_references = []
+                for flight in relaxed_kept:
+                    notes = list(flight.get("preference_notes") or [])
+                    if message not in notes:
+                        notes.append(message)
+                    no_direct_references.append({
+                        **flight,
+                        "reference_only": True,
+                        "preference_reference": True,
+                        "no_direct_fallback_reference": True,
+                        "filter_reason_code": "no_direct_flights_transfer_reference",
+                        "reference_reason": message,
+                        "preference_notes": notes,
+                    })
+                return [], excluded, {
+                    "fallback": True,
+                    "fallback_reason": "no_direct_flights",
+                    "message": message,
+                    "reference_flights": all_references + no_direct_references,
                 }
-                for flight in flights
-            ]
-            return reference_flights, excluded, {
-                "fallback": True,
-                "fallback_reason": "no_direct_flights",
-                "message": "未找到直飞航班，以下为中转参考方案",
-            }
         return [], excluded, {
             "fallback": False,
             "message": (_NO_CONFIRMED_BAGGAGE if baggage_references else
@@ -10610,7 +10630,7 @@ def analyze_all_flights(
         return {"error": "no_flights", **early_low_price_fields()}
 
     priced_flights = [
-        flight
+        copy.deepcopy(flight)
         for flight in flights
         if _has_valid_positive_price(flight)
     ]
@@ -10703,13 +10723,11 @@ def analyze_all_flights(
     mode = _trip_mode(mode, user_preferences)
     mode = mode if mode in SCORE_WEIGHTS else "balanced"
     original_options = len(usable_flights)
+    merged_preferences = copy.deepcopy(early_merged)
     if hard_constraints:
-        merged_preferences = {**(user_preferences or {}), **hard_constraints}
         if (hard_constraints.get("baggage") not in (None, "")
                 and merged_preferences.get("need_baggage") in (None, "", "unknown")):
             merged_preferences["need_baggage"] = hard_constraints.get("baggage")
-    else:
-        merged_preferences = user_preferences or {}
     refund_required = is_refund_change_required(merged_preferences) or is_refund_change_required(hard_constraints)
     if refund_required:
         merged_preferences = {**merged_preferences, "refund_flexibility": "required"}
@@ -10769,15 +10787,15 @@ def analyze_all_flights(
         or merged_preferences.get("transfer_policy")
         or merged_preferences.get("direct_only")
     )
-    if transfer_policy in ("must", "direct_only", "must_direct"):
+    if transfer_policy in _MUST_DIRECT_POLICIES:
         direct_flights = [
-            flight for flight in usable_flights if _stops_count(flight) == 0
+            flight for flight in usable_flights if _is_true_direct_flight(flight)
         ]
         if direct_flights:
             direct_policy_excluded = [
                 {**flight, "exclude_reason": "用户设置必须直飞"}
                 for flight in usable_flights
-                if _stops_count(flight) > 0
+                if not _is_true_direct_flight(flight)
             ]
             usable_flights = direct_flights
         else:
@@ -10814,6 +10832,7 @@ def analyze_all_flights(
             "recommended_plans": [], "economy_recommendations": [],
             "excluded_flights": _excluded_flight_summary(excluded_flights),
             "reference_flights": detail_reference_flights,
+            "preference_summary": preference_summary,
             "user_preferences": merged_preferences,
             **early_low_price_fields(),
             **({"no_primary_reason": _NO_CONFIRMED_BAGGAGE} if is_checked_baggage_required(merged_preferences) and any(f.get("pending_baggage_confirmation") for f in detail_reference_flights)

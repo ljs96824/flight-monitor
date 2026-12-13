@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MISSING_RETURN = "往返监控需填写返程日期；若只需监控单程，请将行程类型切换为「单程」"
 PRIORITY = "生效优先级：分方向完整时间窗 > 通用完整时间窗 > 时段偏好。起止只填一项视为未完成，不覆盖下一层。"
 PROTECTED = {
-    "analyzer.py": "8aadef328e2241eadf843392c0a2db04c006cfeebf18a3c98ad17f75e12e34f0",
+    "analyzer.py": "516d40c0be37f18cc9bd832cf23d235e2b950496153b447b3f34d143ecd4ad2c",
     "main.py": "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c",
     "form_concepts.py": "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6",
     "form_structure.py": "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe",
