@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {
     **r74.PROTECTED,
     "tests/test_r74_legacy_archive_production_restore_contracts.py": (
-        19600, "1fa4644acc74156c72db54733b2528745b1aacbc1aee98e9a46433aa2879725d",
+        19600, "e85e06a259d98505e66b0bbcd132107b24108d71c213d944bea4ceab206739d7",
     ),
 }
 UUID = "01e40bc7-59ea-47fc-8332-d265cbf67c3c"
@@ -187,7 +187,8 @@ class RestoreStateContracts(unittest.TestCase):
                 self.assertEqual((data / CONFLICT).read_bytes(), OLD)
             else:
                 self.assertFalse((data / CONFLICT).exists())
-            self.assertFalse((data / (CONFLICT + ".lock")).exists())
+            self.assertTrue((data / (CONFLICT + ".lock")).is_file())
+            self.assertFalse((options["pre_restore_output_dir"] / (CONFLICT + ".lock")).exists())
             before = options["pre_restore_output_dir"]
             self.assert_preserved_conflict(result, before)
             if label == "forensic":
@@ -264,7 +265,7 @@ class RestoreStateContracts(unittest.TestCase):
             "payloads/keep.json": OPTIONAL["payloads/keep.json"], "ops_alert_state.json": OPS["ops_alert_state.json"],
         })
         for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml",
-                     "delivery_receipts.json", "low_price_notice_state.json"):
+                     "delivery_receipts.json", "low_price_notice_state.json", CONFLICT):
             (data / (name + ".lock")).write_bytes(b"\0")
         before = r74._files(data)
         depth, observed = 0, []

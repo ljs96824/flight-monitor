@@ -793,6 +793,11 @@ def restore_to_production(
             data_root / "subscriptions.json",
             data_root / "runtime_config.yaml",
         ]
+        conflict_log = data_root / "api_usage_conflict.log"
+        if os.path.lexists(conflict_log) or (install_root / "state" / conflict_log.name).exists():
+            _check_local_path(conflict_log)
+            _check_local_path(data_root / "api_usage_conflict.log.lock")
+            lock_targets.append(conflict_log)
         if (data_root / "feedback.json").exists():
             lock_targets.append(data_root / "feedback.json")
         if (data_root / "delivery_receipts.json").exists():

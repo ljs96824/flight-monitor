@@ -174,7 +174,7 @@ WORKFLOW_MUTATIONS = (
     ),
     _mutation(
         "M014", "jobs.tests.timeout-minutes",
-        ("jobs", "tests", "timeout-minutes"), 20, 21, "WF012_TIMEOUTS",
+        ("jobs", "tests", "timeout-minutes"), 35, 20, "WF012_TIMEOUTS",
     ),
     _mutation(
         "M015", "jobs.ui-smoke.timeout-minutes",
@@ -542,7 +542,7 @@ def _workflow_contract_violations(workflow):
     )
     require(
         "WF012_TIMEOUTS",
-        tests.get("timeout-minutes") == 20 and ui.get("timeout-minutes") == 20,
+        tests.get("timeout-minutes") == 35 and ui.get("timeout-minutes") == 20,
     )
 
     tests_python = _action_step(tests_steps, "actions/setup-python@")

@@ -872,9 +872,6 @@ def _capture_phase_a(
             _strict_json(delivery_receipts)
         if low_price_notice in lock_paths:
             _strict_json(low_price_notice)
-        # The conflict log is written under the api_usage.json lock.
-        if conflict_log.is_file():
-            _strict_jsonl(conflict_log)
         _strict_yaml(data_root / "runtime_config.yaml")
 
         try:
@@ -887,20 +884,43 @@ def _capture_phase_a(
             )
         except (sqlite3.Error, RuntimeError, TimeoutError) as exc:
             raise RuntimeStateValidationError(f"核心快照创建失败: {type(exc).__name__}") from exc
-        for item in inventory["selected"]:
-            if item.source_rel in {"prices.db", "observations.sqlite3", "api_usage.json"}:
+        # Writers timing out on the ledger can create the log during the SQLite snapshot.
+        selected_items = list(inventory["selected"])
+        absent_items = list(inventory["absent"])
+        if os.path.lexists(conflict_log):
+            if conflict_log.is_symlink() or conflict_log.is_junction() or not conflict_log.is_file():
+                raise RuntimeStateValidationError("冲突审计日志不是普通文件")
+            with file_lock(conflict_log):
+                _strict_jsonl(conflict_log)
+                conflict_item = next((item for item in selected_items if item.source_rel == conflict_log.name), None)
+                if conflict_item is None:
+                    conflict_item = CaptureItem(
+                        source=conflict_log,
+                        source_rel=conflict_log.name,
+                        archive_path=_archive_path_for(conflict_log.name, "business_state"),
+                        kind="business_state",
+                        required=False,
+                        is_directory=False,
+                    )
+                    selected_items.append(conflict_item)
+                    absent_items = [row for row in absent_items if row["source_rel"] != conflict_log.name]
+                _copy_item(conflict_item, staging)
+        inventory["selected"] = selected_items
+        inventory["absent"] = absent_items
+        for item in selected_items:
+            if item.source_rel in {"prices.db", "observations.sqlite3", "api_usage.json", "api_usage_conflict.log"}:
                 continue
             _copy_item(item, staging)
         _add_core_entries(staging, entries)
-        entries.extend(_refresh_copied_entries(staging, inventory["selected"]))
-        entries.extend(inventory["absent"])
+        entries.extend(_refresh_copied_entries(staging, selected_items))
+        entries.extend(absent_items)
         payload = _manifest(
             backup_id=backup_id,
             created_at_utc=created_at_utc,
             project_root=project_root,
             files=sorted(entries, key=lambda item: item["path"]),
         )
-        _verify_staged_manifest_completeness(staging, inventory["selected"], payload)
+        _verify_staged_manifest_completeness(staging, selected_items, payload)
         _write_manifest(staging / "manifest.json", payload)
     return payload
 
@@ -953,14 +973,14 @@ def _capture_forensic(staging: Path, data: Path, backup_id: str, created_at_utc:
     issues = []
     with ExitStack() as locks:
         for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml",
-                     "backup_status.json", "ops_alert_state.json", "delivery_receipts.json", "low_price_notice_state.json"):
+                     "backup_status.json", "ops_alert_state.json", "delivery_receipts.json", "low_price_notice_state.json",
+                     "api_usage_conflict.log"):
             path = data / name
             lock = path.with_name(path.name + ".lock")
             _reject_forensic_links(path)
             _reject_forensic_links(lock)
             if path.is_file():
                 locks.enter_context(file_lock(path))
-        _reject_forensic_links(data / "api_usage_conflict.log")
         for path, relative, is_directory in _relative_paths(data):
             _reject_forensic_links(path)
             if not _is_within(path.resolve(), data):
