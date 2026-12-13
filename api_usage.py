@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -108,23 +108,61 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
             pass
 
 
-def _append_audit_row(audit_path: Path, row: dict) -> bool:
+@contextmanager
+def _conflict_log_lock(
+    audit_path: str | Path,
+    *,
+    timeout: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
+):
+    with file_lock(audit_path, timeout=timeout):
+        yield
+
+
+def _append_audit_row(
+    audit_path: Path,
+    row: dict,
+    *,
+    lock_timeout: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
+    already_locked: bool = False,
+) -> bool:
     try:
-        audit_path.parent.mkdir(parents=True, exist_ok=True)
-        encoded = (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode(
-            "utf-8"
-        )
-        descriptor = os.open(
-            audit_path,
-            os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_BINARY", 0),
-        )
-        try:
-            os.write(descriptor, encoded)
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+        with nullcontext() if already_locked else _conflict_log_lock(audit_path, timeout=lock_timeout):
+            audit_path.parent.mkdir(parents=True, exist_ok=True)
+            encoded = (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+            initial_size = audit_path.stat().st_size if audit_path.exists() else 0
+            to_write = encoded
+            if initial_size:
+                with audit_path.open("rb") as stream:
+                    stream.seek(initial_size - 1)
+                    last_byte = stream.read(1)
+                if last_byte != b"\n":
+                    to_write = b"\n" + encoded
+
+            view = memoryview(to_write)
+            offset = 0
+            descriptor = os.open(
+                audit_path,
+                os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_BINARY", 0),
+            )
+            try:
+                while offset < len(view):
+                    written = os.write(descriptor, view[offset:])
+                    if written <= 0:
+                        raise OSError(f"short write returned {written} bytes at {offset}/{len(view)}")
+                    offset += written
+                os.fsync(descriptor)
+            except OSError:
+                if offset:
+                    try:
+                        os.ftruncate(descriptor, initial_size)
+                        os.fsync(descriptor)
+                    except OSError:
+                        pass
+                raise
+            finally:
+                os.close(descriptor)
         return True
-    except OSError as exc:
+    except (OSError, FileLockTimeout) as exc:
         safe_log(f"[配额台账] 冲突审计失败 原因={exc}")
         return False
 
@@ -423,72 +461,74 @@ def reconcile_usage_evidence(
     audit_path = Path(conflict_log_path or ledger_path.parent / "api_usage_conflict.log")
     with _usage_lock(ledger_path):
         payload = load_usage_strict(ledger_path)
-        pending, resolution = _find_reconciliation_state(audit_path, evidence_key)
-        already_applied = any(
-            str(entry.get("reconciliation_evidence_id") or "") == evidence_key
-            for entry in payload.get("entries") or []
-        )
-        if resolution is not None:
-            return {
-                "status": "already_reconciled",
-                "action": str(resolution.get("action") or "unknown"),
-                "evidence_id": evidence_key,
-                "backup": None,
-            }
-        if pending is None:
-            raise UsageReconciliationError(f"未找到pending证据:{evidence_key}")
-
-        backup = _backup_usage_ledger(ledger_path)
-        if normalized_action == "apply" and not already_applied:
-            day_key = _evidence_day(pending)
-            counts = {}
-            for source, raw_count in (pending.get("counts") or {}).items():
-                if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 0:
-                    raise UsageReconciliationError(
-                        f"pending证据counts无效 source={source!r}"
-                    )
-                if raw_count:
-                    counts[str(source)] = raw_count
-            day_counts = payload["dates"].setdefault(day_key, {})
-            for source, count in counts.items():
-                day_counts[source] = int(day_counts.get(source, 0) or 0) + count
-            payload["entries"].append(
-                {
-                    "recorded_at": datetime.now().astimezone().isoformat(
-                        timespec="seconds"
-                    ),
-                    "round_id": str(pending.get("round_id") or "unknown"),
-                    "day": day_key,
-                    "workload_class": normalize_workload_class(
-                        pending.get("workload_class")
-                    ),
-                    "entrypoint": str(pending.get("entrypoint") or "unknown"),
-                    "counts": counts,
-                    "reconciliation_evidence_id": evidence_key,
+        # Always take the ledger lock first; a timed-out writer only needs the audit lock.
+        with _conflict_log_lock(audit_path):
+            pending, resolution = _find_reconciliation_state(audit_path, evidence_key)
+            already_applied = any(
+                str(entry.get("reconciliation_evidence_id") or "") == evidence_key
+                for entry in payload.get("entries") or []
+            )
+            if resolution is not None:
+                return {
+                    "status": "already_reconciled",
+                    "action": str(resolution.get("action") or "unknown"),
+                    "evidence_id": evidence_key,
+                    "backup": None,
                 }
-            )
-            _atomic_write_json(ledger_path, payload)
+            if pending is None:
+                raise UsageReconciliationError(f"未找到pending证据:{evidence_key}")
 
-        resolution_row = {
-            "evidence_id": evidence_key,
-            "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "round_id": str(pending.get("round_id") or "unknown"),
-            "status": "reconciled",
-            "action": normalized_action,
-            "reason": normalized_reason or "counts applied exactly from pending evidence",
-            "backup_path": backup["path"],
-            "backup_sha256": backup["sha256"],
-        }
-        if not _append_audit_row(audit_path, resolution_row):
-            raise UsageReconciliationError(
-                "台账已更新但reconciled事件未落档；可用同一evidence_id安全重试"
-            )
-        return {
-            "status": "reconciled",
-            "action": normalized_action,
-            "evidence_id": evidence_key,
-            "backup": backup,
-        }
+            backup = _backup_usage_ledger(ledger_path)
+            if normalized_action == "apply" and not already_applied:
+                day_key = _evidence_day(pending)
+                counts = {}
+                for source, raw_count in (pending.get("counts") or {}).items():
+                    if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count < 0:
+                        raise UsageReconciliationError(
+                            f"pending证据counts无效 source={source!r}"
+                        )
+                    if raw_count:
+                        counts[str(source)] = raw_count
+                day_counts = payload["dates"].setdefault(day_key, {})
+                for source, count in counts.items():
+                    day_counts[source] = int(day_counts.get(source, 0) or 0) + count
+                payload["entries"].append(
+                    {
+                        "recorded_at": datetime.now().astimezone().isoformat(
+                            timespec="seconds"
+                        ),
+                        "round_id": str(pending.get("round_id") or "unknown"),
+                        "day": day_key,
+                        "workload_class": normalize_workload_class(
+                            pending.get("workload_class")
+                        ),
+                        "entrypoint": str(pending.get("entrypoint") or "unknown"),
+                        "counts": counts,
+                        "reconciliation_evidence_id": evidence_key,
+                    }
+                )
+                _atomic_write_json(ledger_path, payload)
+
+            resolution_row = {
+                "evidence_id": evidence_key,
+                "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "round_id": str(pending.get("round_id") or "unknown"),
+                "status": "reconciled",
+                "action": normalized_action,
+                "reason": normalized_reason or "counts applied exactly from pending evidence",
+                "backup_path": backup["path"],
+                "backup_sha256": backup["sha256"],
+            }
+            if not _append_audit_row(audit_path, resolution_row, already_locked=True):
+                raise UsageReconciliationError(
+                    "台账已更新但reconciled事件未落档；可用同一evidence_id安全重试"
+                )
+            return {
+                "status": "reconciled",
+                "action": normalized_action,
+                "evidence_id": evidence_key,
+                "backup": backup,
+            }
 
 
 def usage_ledger_health(

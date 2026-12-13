@@ -43,7 +43,7 @@ PROTECTED = {
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
     "delivery_receipts.py": (5701, "cf136d55f6b7c4d9057951f70b961be18fe161815965bdc134d829bbec81ffaa"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),
-    "api_usage.py": (26348, "07df78a620a07ab957638ff38c9664faf6d853df9a54b5077ef5b4b575933a03"),
+    "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),
     "readonly_snapshot.py": (8707, "58b95b03e959352b0678383953848e78b4024e562e8b0828e36fcf6b73b49b94"),
     "backup_status.py": (16559, "87fb848baf81742b354576938207f40610462d90418f83a43581afa036c3921f"),
@@ -58,7 +58,7 @@ PROTECTED = {
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
     "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "2bb05e5337ebd886c159166c53ed007e1669fe06c3da1e5e8f4f7dd1571f2bee"),
+    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "19df4107db65c1d7491412894328c656a3f03f8c7cadbc210ad44ac4c51a5cf0"),
 }
 
 
@@ -159,7 +159,7 @@ class RuntimeArtifactContracts(unittest.TestCase):
         captured = self.must_succeed(self.capture, "with-artifacts")
         restored = self.must_succeed(self.restore_isolated, captured, "isolated")
         self.assertEqual(restored["status"], "verified")
-        self.assertFalse((self.data / f"{CONFLICT}.lock").exists())
+        self.assertTrue((self.data / f"{CONFLICT}.lock").is_file())
         with tarfile.open(captured["archive_path"], "r:gz", encoding="utf-8") as bundle:
             names = set(bundle.getnames())
             files = {row["path"]: row for row in _manifest(bundle)["files"]}
@@ -188,7 +188,7 @@ class RuntimeArtifactContracts(unittest.TestCase):
         _write(data, CONFLICT, old_conflicts)
         # Existing lock artifacts make the byte comparison include the lock files
         # that pre-restore backup and the switch reuse.
-        for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml", NOTICE):
+        for name in ("api_usage.json", "subscriptions.json", "feedback.json", "runtime_config.yaml", NOTICE, CONFLICT):
             with file_lock(data / name):
                 pass
         before = _inventory(data)
@@ -213,14 +213,14 @@ class RuntimeArtifactContracts(unittest.TestCase):
         self.assertEqual(str(exc), "injected switch failure")
         self.assertEqual(len(observed), len(mappings))
         self.assertEqual(_inventory(data), before)
-        self.assertFalse((data / f"{CONFLICT}.lock").exists())
+        self.assertTrue((data / f"{CONFLICT}.lock").is_file())
         result = self.must_succeed(switch, "successful-run")
         self.assertEqual(result["status"], "restored_to_production")
         rollback = Path(result["rollback_path"])
         for name, old, new in ((NOTICE, old_notice, NOTICE_BYTES), (CONFLICT, old_conflicts, CONFLICT_BYTES)):
             self.assertEqual((data / name).read_bytes(), new)
             self.assertEqual((rollback / name).read_bytes(), old)
-        self.assertFalse((data / f"{CONFLICT}.lock").exists())
+        self.assertTrue((data / f"{CONFLICT}.lock").is_file())
 
     def test_g04_biz04_corrupt_artifacts_block_healthy_backup_and_tampered_restore_while_forensic_preserves_raw_bytes(self):
         for i, (name, content) in enumerate((

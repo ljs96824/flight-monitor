@@ -26,9 +26,9 @@ SOURCE_SUBSCRIPTIONS = b'[{"id":"replacement"}]\n'
 SOURCE_LEDGER = b"{}\n"
 PROTECTED = {
     **r71.PROTECTED,
-    "runtime_backup.py": (46056, "ea1556bd13c6ba892c019c9267e7255eec8ed8b0e155d5b249d709966024a073"),
+    "runtime_backup.py": (47264, "9f59777ef37c2b3192d845bac1f9c3dccd35f91dc24505ce80e07801e27322cb"),
     "tests/test_r71_runtime_artifact_classification_and_restore_contracts.py": (
-        19134, "f7413584642397cf4f8ed171b0eb41cbf0ab7e9b666d8077dd09d7d15071b2c2",
+        19144, "159c75a5a88d4ffb5f08abc349e1d31015d093779b0e54042d050a91258cd9f6",
     ),
 }
 

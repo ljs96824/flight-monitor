@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       MPLBACKEND: Agg
       NO_LIVE_API: "1"

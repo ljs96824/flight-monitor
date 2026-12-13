@@ -28,9 +28,10 @@ class ApiUsageConcurrencyTest(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def locking(self, _fileno, mode, _length):
-                self.calls.append(mode)
-                raise OSError("windows lock busy")
+            def locking(self, fileno, mode, _length):
+                self.calls.append((opened[fileno], mode))
+                if opened[fileno] == usage_lock:
+                    raise OSError("windows lock busy")
 
         class FakeFcntl:
             LOCK_EX = 1
@@ -40,9 +41,10 @@ class ApiUsageConcurrencyTest(unittest.TestCase):
             def __init__(self):
                 self.calls = []
 
-            def flock(self, _fileno, operation):
-                self.calls.append(operation)
-                raise BlockingIOError("posix lock busy")
+            def flock(self, fileno, operation):
+                self.calls.append((opened[fileno], operation))
+                if opened[fileno] == usage_lock:
+                    raise BlockingIOError("posix lock busy")
 
         cases = [
             ("windows", FakeMsvcrt(), None),
@@ -55,12 +57,24 @@ class ApiUsageConcurrencyTest(unittest.TestCase):
                     usage_path = root / "api_usage.json"
                     conflict_path = root / "api_usage_conflict.log"
                     api_usage.initialize_usage_ledger(usage_path)
+                    usage_lock = usage_path.with_name("api_usage.json.lock")
+                    conflict_lock = conflict_path.with_name("api_usage_conflict.log.lock")
+                    opened = {}
+                    real_open = Path.open
+
+                    def track_open(path, *args, **kwargs):
+                        stream = real_open(path, *args, **kwargs)
+                        if path in (usage_lock, conflict_lock):
+                            opened[stream.fileno()] = path
+                        return stream
+
                     backend = local_file_lock.build_lock_backend(
                         msvcrt_module=msvcrt_module,
                         fcntl_module=fcntl_module,
                     )
                     with (
                         patch("local_file_lock.LOCK_BACKEND", backend),
+                        patch.object(Path, "open", track_open),
                         patch("api_usage.safe_log") as log_mock,
                     ):
                         payload = api_usage.record_actual_requests(
@@ -87,7 +101,16 @@ class ApiUsageConcurrencyTest(unittest.TestCase):
                     )
 
                 self.assertEqual(payload["dates"], {})
-                self.assertEqual(len(platform_calls), 2)
+                if msvcrt_module:
+                    acquire, release = msvcrt_module.LK_NBLCK, msvcrt_module.LK_UNLCK
+                else:
+                    acquire, release = fcntl_module.LOCK_EX | fcntl_module.LOCK_NB, fcntl_module.LOCK_UN
+                self.assertEqual(platform_calls, [
+                    (usage_lock, acquire), (usage_lock, acquire),
+                    (conflict_lock, acquire), (conflict_lock, release),
+                ])
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["counts"], {"juhe": 1})
                 self.assertEqual(rows[-1]["round_id"], f"{platform_name}-conflict")
                 self.assertEqual(rows[-1]["status"], "pending_reconciliation")
                 self.assertTrue(
