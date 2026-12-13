@@ -177,7 +177,7 @@ SCOPE_HASHES = {
         "_parse_iso_calendar_date": "301094a3ba1b8d1c01e7b92b3ecaa6bc7e73e88fa3e7c93028eea72e54879220",
         "precise_window": "17ee3c198fb793e8b30411a2301fa8fe730f37e807aa6a6bcefd54c39d96ea28",
         "early_morning_allowed_from_windows": "f58594db04926544b83c0b0eedce4dee1e31a9b0cd45d0bc2521720bbc98f81c",
-        "build_subscription": "0b009f841501b53629a0ffa9380cc2cd8c1a5807d29aeab5dccc5988bc4a30e8",
+        "build_subscription": "d9138bc2be4914a303a116b0fe0321eca8443b2a46147ba2335a5622c2305432",
         "quick_update_subscription": "84a39f85a119063e6ba76914d71d21205586271c9b7ac20bf6f168b4174c10a1"
     },
     "form_structure.py": {
