@@ -351,7 +351,7 @@ class TestTrack4ProtectedContractsAndCarrierGuards(Contracts):
 
     def test_g15_source_segment_hashes_of_existing_functions(self):
         for file, expected in (("notifier.py", renderer.EXPECTED_MAIN_CHAIN_SHA256), ("analyzer.py", {
-            "verify_fare_rules": "87ddfdf2bfdfc728057901b36751a544287568ef6f54ba1d8a14638daf43e082",
+            "verify_fare_rules": "c0120524c3e675e88c602b3e18c62d3f8989c20faed0e4048d9c5a26b75a885d",
             "parse_flight_time": "dfbff457554895bf182c1c80900ac82f64c94d7aeaff28189ce547c85c31069f",
             "overall_score": "c762984d55d286c49e4f69387290c131161c5e8ebdcfaee796fdcf1f38296745",
             "calc_transfer_risk": "660cb5ea9a31f053122f705765a3299969f0bd14555c7d65509e5d3ad982e829",

@@ -75,7 +75,7 @@ PROTECTED = {
     "basket_collect.py": (39889, "ea960f9af597e70450920796fe398f238d161eb0c28071c136f853f158572f06"),
     "web_form.py": (129363, "aef3456323a370922347b2c0ca4bae673f055117b3b2c9be396d7ccbb29b1c01"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
-    "tests/test_r63_form_validation_and_quick_update_contracts.py": (37106, "b1e4699c7040acdfc889df2d31861653719ceec5551984e8f35259adc6157efd"),
+    "tests/test_r63_form_validation_and_quick_update_contracts.py": (37582, "85c85ce6c904771722a5ae4205770b83293217bfa4929c9c39c0e6e0a5c37789"),
 }
 DAY = date(2026, 8, 26)
 SH = timezone(timedelta(hours=8))

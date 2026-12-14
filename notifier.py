@@ -45,8 +45,10 @@ from departure_guard import (
 from analyzer import (
     ABOVE_TARGET_EXECUTION_COPY,
     _baggage_payloads,
+    _plan_verification,
     _positive_baggage_number,
     evaluate_checked_baggage_eligibility,
+    evaluate_refund_change_eligibility,
     is_checked_baggage_required,
     resolve_effective_budget_scopes,
     resolve_checked_baggage_fee_in_scope,
@@ -3825,16 +3827,46 @@ def _snapshot_channels(flight: dict | None) -> list[str]:
     return sorted({item for item in source.split("+") if item})
 
 
+def _has_substantive_fare_rules(flight: dict) -> bool:
+    """Ignore the empty fare template initialized during analysis."""
+    rules = flight.get("fare_rules")
+    if not isinstance(rules, dict) or not rules:
+        return False
+    if rules.get("source") or rules.get("source_note"):
+        return True
+    fields = ("allowed", "fee", "level", "label", "note", "conditions")
+    for section in (rules.get("refund"), rules.get("change")):
+        if isinstance(section, dict) and any(section.get(k) not in (None, "") for k in fields):
+            return True
+    return False
+
+
 def _snapshot_fare_status(flight: dict | None) -> str:
-    if not flight:
+    if not isinstance(flight, dict) or not flight:
         return ""
     fare = flight.get("fare_verification") or {}
-    matches = " ".join(fare.get("matches") or [])
-    issues = " ".join(fare.get("issues") or [])
-    if "托运" in matches or "行李" in matches:
+    matches_list = fare.get("matches") or []
+    issues_list = fare.get("issues") or []
+    matches = " ".join(matches_list)
+    issues = " ".join(issues_list)
+    bag_elig = evaluate_checked_baggage_eligibility(flight)
+    bag_state = bag_elig.get("state")
+    bag_subreason = bag_elig.get("subreason")
+    ref_elig = evaluate_refund_change_eligibility(flight)
+    ref_state = ref_elig.get("state")
+    if has_verified_free_checked_baggage(flight):
+        if issues_list:
+            return fare.get("label") or ("票规部分匹配" if fare.get("level") == "partial" else "票规需确认")
         return "已确认含托运行李"
-    if "托运" in issues or "行李" in issues:
+    if bag_state in {"paid_allowed_known_fee", "explicitly_ineligible"}:
+        return "不含免费托运行李"
+    if ("托运" in matches or "行李" in matches or "托运" in issues or "行李" in issues
+            or bag_subreason != "rule_unknown"):
         return "行李待确认"
+    if issues_list:
+        return fare.get("label") or fare.get("level") or "票规需确认"
+    if ref_state == "explicitly_ineligible" or (_has_substantive_fare_rules(flight) and ref_state != "eligible"):
+        return "票规待确认"
     return fare.get("label") or fare.get("level") or "票规待确认"
 
 
@@ -5170,8 +5202,9 @@ def _flight_has_baggage_clarity(flight: dict) -> bool:
 
 
 def _flight_has_refund_clarity(flight: dict) -> bool:
-    fare_rules = flight.get("fare_rules") or flight.get("fare_verification") or {}
-    return bool((fare_rules or {}).get("refund") or (fare_rules or {}).get("change"))
+    return isinstance(flight, dict) and evaluate_refund_change_eligibility(flight).get("state") in {
+        "eligible", "explicitly_ineligible",
+    }
 
 
 def _flight_is_direct_enough(flight: dict) -> bool:
@@ -5246,12 +5279,16 @@ def _apply_passenger_friendly_to_plans(plans: list[dict], passenger_profile: dic
         if direct:
             tags.append("低折腾")
         suppressed = _PASSENGER_FRIENDLY_TAGS if baggage_clear else _PASSENGER_FRIENDLY_TAGS | {"家庭友好", "行李明确"}
+        if not refund_clear:
+            suppressed = suppressed | {"退改清晰"}
         retained_tags = [part for part in _tag_parts(item.get("tags")) if part not in suppressed]
         item["tags"] = _append_unique_tags(" | ".join(retained_tags), tags[:5])
         if direct and daytime and baggage_clear:
             item["friendly_reason"] = (
                 "白天直飞、行李和退改信息更清楚，适合老人/小孩同行；"
                 "系统已降低纯价格权重，优先执行稳定性。"
+                if refund_clear else
+                "白天直飞、托运行李已确认，适合老人/小孩同行；退改条款请以支付页核实为准。"
             )
         elif direct and daytime:
             item["friendly_reason"] = "白天直飞、少折腾；托运行李请核实支付页票规。"
@@ -7481,6 +7518,11 @@ def _sorting_logic_items(route_info: dict, is_round_trip: bool) -> list[str]:
     ]
 
 
+class _VerifiedTravelProfile(dict):
+    """Keep the displayed plan's evidence out of the serialized preference fields."""
+    _plan_verification: tuple[bool, bool, bool]
+
+
 def _payload_travel_profile(analysis_result: dict, subscription: dict) -> tuple[dict, dict]:
     round_trip = (analysis_result or {}).get("round_trip_analysis") or {}
     subscription = subscription or {}
@@ -7537,7 +7579,14 @@ def _payload_travel_profile(analysis_result: dict, subscription: dict) -> tuple[
     )
     if explanation.get("scenarios") != profile.get("scenarios"):
         explanation = travel_profile_explanation(profile)
-    return profile, explanation
+    if round_trip:
+        combos = _round_trip_combinations(analysis_result)[:1]
+        legs = [combos[0].get("outbound") or {}, combos[0].get("return") or {}] if combos else []
+    else:
+        legs = _single_flights_for_sections(analysis_result or {})[:1]
+    verified = _VerifiedTravelProfile(profile)
+    verified._plan_verification = _plan_verification(legs)
+    return verified, explanation
 
 
 def _scenario_recommendation_text(
@@ -7549,26 +7598,21 @@ def _scenario_recommendation_text(
         return str(recommendation_basis["recommendation_text"])
     scenario = (explanation or {}).get("scenario") or (profile or {}).get("scenario")
     scenarios = set((explanation or {}).get("scenarios") or (profile or {}).get("scenarios") or [scenario])
-    if "tourism" in scenarios and "family" in scenarios:
-        return "该方案白天直飞、行李明确，价格也在合理区间，适合带孩子的旅行，兼顾省心和性价比。"
-    if ("elderly" in scenarios or "with_elderly" in scenarios) and (
-        "family_visit" in scenarios or "visit_family" in scenarios
-    ):
-        return "该方案直飞、白天到达、行李充足，转机风险低，适合带老人回家探亲。"
+    if scenarios & {"family", "family_visit", "visit_family"}:
+        active = _VerifiedTravelProfile(scenarios=list(scenarios))
+        active._plan_verification = getattr(profile, "_plan_verification", None) or (False, False, False)
+        return build_recommendation_basis(active)["recommendation_text"]
     if "business" in scenarios and "price_first" in scenarios:
         return "该方案优先保证准点、直飞和低风险，并在同类稳妥方案里兼顾较低价格。"
     if "price_first" in scenarios and "important" in scenarios:
         return "该方案先按重要事项保证可靠性，再在可执行方案中兼顾低价。"
     mapping = {
         "business": "该方案价格不一定最低，但更重视到达时间稳定、直飞/低风险和可改签，适合商务出行。",
-        "family": "该方案优先考虑白天直飞、行李明确和低中转风险，适合带孩子出行，减少折腾。",
         "elderly": "该方案优先考虑直飞/短中转、白天到达和全服务航司，转机风险更低，适合老人出行。",
         "with_elderly": "该方案优先考虑直飞/短中转、白天到达和全服务航司，转机风险更低，适合老人出行。",
         "important": "该方案更重视稳定到达和可退改，适合考试、婚礼、医疗、邮轮等重要行程。",
         "price_first": "该方案更看重当前低价区间；如果能接受时间和中转不便，性价比更高。",
         "tourism": "该方案兼顾低价日期和合理中转，适合旅游行程继续比较。",
-        "family_visit": "该方案更重视行李明确和合理价格，不推荐极端折腾方案。",
-        "visit_family": "该方案更重视行李明确和合理价格，不推荐极端折腾方案。",
     }
     return mapping.get(scenario, "本次按价格、时间、舒适度、执行风险和行李票规综合排序。")
 

@@ -29,8 +29,8 @@ from werkzeug.datastructures import MultiDict
 ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
-    "analyzer.py": (575373, "516d40c0be37f18cc9bd832cf23d235e2b950496153b447b3f34d143ecd4ad2c"),
-    "notifier.py": (671776, "c363beaff923eb6fcabb00e1e10867649efe38463bf6b9ace82dc5250e6f2bbb"),
+    "analyzer.py": (580267, "8c0651bea74c56cf8e2dc327b15dbce84fffcf9de04dfba815d906c0b3667dc2"),
+    "notifier.py": (673638, "e484cf35e08d6b5f3e76105a02f2998f21ce4b8c6845bb25c6b46560296f6e3f"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
     "form_pages.py": (75710, "9457582a91815293c986d301a9aa23401f3841ef6a57be2ef4863f5cc74b2220"),
     "form_concepts.py": (37206, "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6"),
