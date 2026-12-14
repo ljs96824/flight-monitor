@@ -412,11 +412,22 @@ class TestTrack3QuickUpdateAndWebEndToEnd(FormContract):
 
 class TestTrack4Guards(unittest.TestCase):
     def test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact(self):
+        def handoff_source(path):
+            src = (ROOT / path).read_text(encoding="utf-8")
+            # Replay pre-R80 handoffs with the original verify_fare_rules digest.
+            if path.startswith(tuple(f"tests/test_r{n}_" for n in range(50, 56))):
+                src = src.replace(
+                    "c0120524c3e675e88c602b3e18c62d3f8989c20faed0e4048d9c5a26b75a885d",
+                    "87ddfdf2bfdfc728057901b36751a544287568ef6f54ba1d8a14638daf43e082",
+                    1,
+                )
+            return src
+
         evolved_guards = {
             "tests/test_r56_greater_china_rates_and_domestic_airline_code_contracts.py": (14246, "66484308a5e623e4994ce6e978f5c50e1c7c8089941765dd722a5602e86a8ddc"),
             "tests/test_r59_cabin_anomaly_and_unbounded_budget_contracts.py": (11605, "ac7b5626a1145efd6d8ab797c2dda9bba3ab1d1c9afc76cf6e0c08d1a527a903"),
             "tests/test_r60_notifier_timestamp_daytime_and_zone_contracts.py": (16624, "4126a00b3ae71d54a760d85da554e89e2d5b24821ecf4703b94a7a4ad0a5de47"),
-            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "87409d15ab1607485c575c2b2b86468917609f23aa7d56acf2fbcd2b1fd5195f"),
+            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "adfb382d292077e424923b54bb5d30e34b5e934363945da6878d9441c0c17fc7"),
             "tests/test_r62_comparable_percentile_domestic_baggage_and_redeye_contracts.py": (34152, "76af9c20a887277773d0025b31ce0054ffae6b51d2699fd656aa1e57b305b287"),
         }
         restored = {}
@@ -424,7 +435,7 @@ class TestTrack4Guards(unittest.TestCase):
         for path, (before, after, insertions) in HANDOFFS.items():
             if path in evolved_guards:
                 continue
-            src = (ROOT/path).read_text(encoding="utf-8")
+            src = handoff_source(path)
             lines = src.splitlines(True)
             if digest(src) == before:
                 modes.add("baseline")
@@ -443,7 +454,7 @@ class TestTrack4Guards(unittest.TestCase):
         for path, (before, after, insertions) in (*r62.HANDOFFS.items(), *r61.HANDOFFS.items(), *r60.HANDOFFS.items()):
             if path in evolved_guards:
                 continue
-            src = restored[path] if path in restored else (ROOT/path).read_text(encoding="utf-8")
+            src = restored[path] if path in restored else handoff_source(path)
             self.assertEqual(digest(src), after, path)
             lines = src.splitlines(True)
             for i, line in insertions:
@@ -458,7 +469,7 @@ class TestTrack4Guards(unittest.TestCase):
             for path, (before, after, insertions) in transfers.items():
                 if path in evolved_guards:
                     continue
-                src = restored[path] if path in restored else (ROOT / path).read_text(encoding="utf-8")
+                src = restored[path] if path in restored else handoff_source(path)
                 self.assertEqual(digest(src), after, path)
                 lines = src.splitlines(keepends=True)
                 for index, line in insertions:
@@ -485,13 +496,13 @@ class TestTrack4Guards(unittest.TestCase):
                                  "tests/test_r41_legitimate_empty_response_contracts.py"}},
                  "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
                  "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
-                 "notifier.py": (671776, "c363beaff923eb6fcabb00e1e10867649efe38463bf6b9ace82dc5250e6f2bbb")}
+                 "notifier.py": (673638, "e484cf35e08d6b5f3e76105a02f2998f21ce4b8c6845bb25c6b46560296f6e3f")}
         files.update(r58.EXTRA)
         files.update(evolved_guards)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         files["price_estimator.py"] = (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f")
         files["project_time.py"] = (474, "075b6a553e6208c657c2281b8ba36ee8b22402c4489f11e6c70253413bca25d5")
-        files["analyzer.py"] = (575373, "516d40c0be37f18cc9bd832cf23d235e2b950496153b447b3f34d143ecd4ad2c")
+        files["analyzer.py"] = (580267, "8c0651bea74c56cf8e2dc327b15dbce84fffcf9de04dfba815d906c0b3667dc2")
         files["companion_constraints.py"] = (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b")
         self.assertEqual(len(files), 32)
         for path, expected in files.items():

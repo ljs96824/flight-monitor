@@ -24,8 +24,8 @@ from test_runtime_backup import _empty_permission_metadata, _runtime_fixture
 ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
-    "analyzer.py": (575373, "516d40c0be37f18cc9bd832cf23d235e2b950496153b447b3f34d143ecd4ad2c"),
-    "notifier.py": (671776, "c363beaff923eb6fcabb00e1e10867649efe38463bf6b9ace82dc5250e6f2bbb"),
+    "analyzer.py": (580267, "8c0651bea74c56cf8e2dc327b15dbce84fffcf9de04dfba815d906c0b3667dc2"),
+    "notifier.py": (673638, "e484cf35e08d6b5f3e76105a02f2998f21ce4b8c6845bb25c6b46560296f6e3f"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
     "delivery_receipts.py": (5701, "cf136d55f6b7c4d9057951f70b961be18fe161815965bdc134d829bbec81ffaa"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),

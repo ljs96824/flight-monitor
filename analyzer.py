@@ -3809,8 +3809,36 @@ def travel_profile_explanation(profile: dict | None) -> dict:
     }
 
 
-def build_recommendation_basis(profile: dict | None, defaults_applied: list[str] | None = None) -> dict:
+def _plan_verification(legs: list[dict]) -> tuple[bool, bool, bool]:
+    """Verify the displayed plan, not the passenger's sorting preferences."""
+    if not legs or not all(isinstance(leg, dict) and leg for leg in legs):
+        return False, False, False
+
+    def daytime(flight):
+        # Match the notification card: top-level times first, missing times never qualify.
+        dep = flight.get("departure_time") or flight.get("dep_time")
+        arr = flight.get("arrival_time") or flight.get("arr_time")
+        dep_hour = _hour_from_time(dep) if dep else _first_departure_hour(flight)
+        arr_hour = _hour_from_time(arr) if arr else _last_arrival_hour(flight)
+        return dep_hour is not None and arr_hour is not None and 8 <= dep_hour <= 20 and 9 <= arr_hour <= 21
+
+    return (
+        all(has_verified_free_checked_baggage(f) for f in legs),
+        all(_stops_count(f, 0) == 0 for f in legs),
+        all(daytime(f) for f in legs),
+    )
+
+
+def build_recommendation_basis(
+    profile: dict | None,
+    defaults_applied: list[str] | None = None,
+    *,
+    primary_flights: list[dict] | None = None,
+) -> dict:
     """Build one user-facing source of truth for scenario-based ranking."""
+    verification = (_plan_verification(primary_flights) if primary_flights is not None
+                    else getattr(profile, "_plan_verification", None))
+    baggage_verified, direct_verified, daytime_verified = verification or (False, False, False)
     profile = profile or build_travel_profile({})
     scenarios = _normalize_travel_scenarios(profile.get("scenarios") or profile.get("scenario"))
     scenario_set = set(scenarios)
@@ -3897,12 +3925,22 @@ def build_recommendation_basis(profile: dict | None, defaults_applied: list[str]
         recommendation_text = "该方案优先考虑准点、可改签和低执行风险，适合商务出差。"
     elif "tourism" in scenario_set and "family" in scenario_set:
         plain_language = "先保证适合带孩子（白天/直飞/行李），再在其中挑便宜的。"
-        recommendation_text = "该方案白天直飞、行李明确，价格也在合理区间，适合带孩子的旅行，兼顾省心和性价比。"
+        if baggage_verified and direct_verified and daytime_verified:
+            recommendation_text = "该方案白天直飞、行李明确，价格也在合理区间，适合带孩子的旅行，兼顾省心和性价比。"
+        elif baggage_verified:
+            recommendation_text = "该方案已确认含免费托运、行李明确，并兼顾带孩子出行的便利与性价比。"
+        else:
+            recommendation_text = "按白天直飞与托运行李友好度优先筛选（托运行李以支付页核实为准），适合带孩子的旅行，兼顾省心和性价比。"
     elif ("elderly" in scenario_set or "with_elderly" in scenario_set) and (
         "family_visit" in scenario_set or "visit_family" in scenario_set
     ):
         plain_language = "先保证适合老人探亲（直飞/白天到达/行李），再比较价格。"
-        recommendation_text = "该方案直飞、白天到达、行李充足，转机风险低，适合带老人回家探亲。"
+        if baggage_verified and direct_verified and daytime_verified:
+            recommendation_text = "该方案直飞、白天到达、行李明确，转机风险低，适合带老人回家探亲。"
+        elif baggage_verified:
+            recommendation_text = "该方案已确认含免费托运、行李明确，并优先降低中转风险，适合带老人回家探亲。"
+        else:
+            recommendation_text = "按直飞、白天到达与托运友好度优先筛选（托运行李以支付页核实为准），适合带老人回家探亲。"
     elif "business" in scenario_set and "price_first" in scenario_set:
         plain_language = "先保证商务出行的准点和低风险，再在同类稳妥方案中选价格更低的。"
         recommendation_text = "该方案优先保证准点、直飞和低风险，并在同类稳妥方案里兼顾较低价格。"
@@ -3911,7 +3949,19 @@ def build_recommendation_basis(profile: dict | None, defaults_applied: list[str]
         recommendation_text = "该方案先按重要事项保证可靠性，再在可执行方案中兼顾低价。"
     elif "family" in scenario_set:
         plain_language = "优先白天直飞、行李明确和低中转风险，价格作为第二层比较。"
-        recommendation_text = "该方案优先考虑白天直飞、行李明确和低中转风险，适合带孩子出行，减少折腾。"
+        if baggage_verified and direct_verified and daytime_verified:
+            recommendation_text = "该方案白天直飞、行李明确且中转风险低，适合带孩子出行，减少折腾。"
+        elif baggage_verified:
+            recommendation_text = "该方案已确认含免费托运、行李明确，并优先控制中转风险，适合带孩子出行，减少折腾。"
+        else:
+            recommendation_text = "本次优先筛选白天直飞与低中转风险方案（托运行李以支付页核实为准），适合带孩子出行，减少折腾。"
+    elif "family_visit" in scenario_set or "visit_family" in scenario_set:
+        plain_language = ("优先价格和日期弹性，同时保留基本的执行风险提醒。" if "tourism" in scenario_set
+                          else "按价格、时间、舒适度和执行风险综合排序。")
+        if baggage_verified:
+            recommendation_text = "该方案已确认含免费托运、行李明确，并兼顾合理价格，不推荐极端折腾方案。"
+        else:
+            recommendation_text = "本次更重视托运行李与合理价格（托运行李以支付页核实为准），不推荐极端折腾方案。"
     elif "tourism" in scenario_set:
         plain_language = "优先价格和日期弹性，同时保留基本的执行风险提醒。"
         recommendation_text = "该方案兼顾低价日期和合理中转，适合旅游行程继续比较。"
@@ -7497,15 +7547,28 @@ def verify_fare_rules(flight, hard_constraints):
 
     baggage_req = hard_constraints.get("baggage", "unknown")
     baggage_info = fare_rules.get("baggage", {}) or {}
-    checked_kg = baggage_info.get("checked_kg", 0) or 0
-    checked_pieces = baggage_info.get("checked_pieces", 0) or 0
-    baggage_included = baggage_info.get("included")
 
     if baggage_req == "required":
-        if checked_pieces > 0 or checked_kg > 0 or baggage_included is True:
-            matches.append(f"含托运行李 {checked_kg or '标准'}kg/{checked_pieces or 1}件")
-        elif baggage_included is False:
+        def _pos(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+
+        def _zero(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0
+
+        raw_kg = baggage_info.get("checked_kg")
+        raw_pieces = baggage_info.get("checked_pieces")
+        baggage_included = baggage_info.get("included")
+        has_pos = _pos(raw_pieces) or _pos(raw_kg)
+        explicit_zero = (
+            ("checked_pieces" in baggage_info or "checked_kg" in baggage_info)
+            and not has_pos and (_zero(raw_pieces) or _zero(raw_kg))
+        )
+        if baggage_included is False or explicit_zero:
             issues.append("不含免费托运行李，需额外购买")
+        elif baggage_included is True or (baggage_included is None and has_pos):
+            kg_label = raw_kg if _pos(raw_kg) else "标准"
+            pc_label = raw_pieces if _pos(raw_pieces) else 1
+            matches.append(f"含托运行李 {kg_label}kg/{pc_label}件")
         elif fare_rules:
             issues.append("托运行李规则待确认，购买前请核实")
         else:
@@ -11160,6 +11223,14 @@ def analyze_all_flights(
         merged_preferences,
     )
 
+    # Match the direct-first order of the visible cards, without changing ranking.
+    candidates = (item.get("flight") or item for item in (economy_recommendations or recommendations or [])
+                  if isinstance(item, dict))
+    primary = min(
+        (f for f in candidates if isinstance(f, dict) and _has_valid_positive_price(f)),
+        key=lambda f: (0 if _stops_count(f, 0) == 0 else 1, _to_float(f.get("price")) or 999999),
+        default=None,
+    )
     return {
         "total_options": len(usable_flights),
         "total_options_before_preferences": original_options,
@@ -11202,7 +11273,7 @@ def analyze_all_flights(
         "passenger_profile": travel_profile.get("passenger_profile"),
         "passenger_rules": travel_profile.get("passenger_rules"),
         "travel_profile_explanation": travel_profile_explanation(travel_profile),
-        "recommendation_basis": build_recommendation_basis(travel_profile),
+        "recommendation_basis": build_recommendation_basis(travel_profile, primary_flights=[primary] if primary else []),
         "alert_policy": alert_policy,
         "airport_cost_comparison": build_airport_cost_comparison(
             filter_input_pool,
@@ -12992,6 +13063,17 @@ def analyze_round_trip(
             "sources": ["juhe", "serpapi"],
         }
 
+    def display_order(combo):
+        direct = all(_stops_count(combo[key], 0) == 0 for key in ("outbound", "return"))
+        cost = _to_float(combo.get("selection_cost_all"))
+        if cost is None or not math.isfinite(cost):
+            cost = _to_float(combo.get("total_price")) or 999999
+        return (0 if direct else 1, cost)
+
+    primary_flights = []
+    if combinations and not same_day_time_conflict:
+        primary = min(combinations[:3], key=display_order)
+        primary_flights = [primary["outbound"], primary["return"]]
     return {
         "outbound_min": outbound_min,
         "return_min": return_min,
@@ -13028,7 +13110,7 @@ def analyze_round_trip(
         "passenger_profile": travel_profile.get("passenger_profile"),
         "passenger_rules": travel_profile.get("passenger_rules"),
         "travel_profile_explanation": travel_profile_explanation(travel_profile),
-        "recommendation_basis": build_recommendation_basis(travel_profile),
+        "recommendation_basis": build_recommendation_basis(travel_profile, primary_flights=primary_flights),
         "alert_policy": build_alert_policy(travel_profile),
         "buy_vs_wait_risk": buy_vs_wait_risk,
         "excluded_roundtrip_combos": excluded_roundtrip_combos,
