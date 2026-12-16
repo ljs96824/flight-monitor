@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MESSAGE = "未找到直飞航班，以下为中转参考方案"
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
-    "notifier.py": (673638, "e484cf35e08d6b5f3e76105a02f2998f21ce4b8c6845bb25c6b46560296f6e3f"),
+    "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
     "web_form.py": (129363, "aef3456323a370922347b2c0ca4bae673f055117b3b2c9be396d7ccbb29b1c01"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
     "form_pages.py": (75710, "9457582a91815293c986d301a9aa23401f3841ef6a57be2ef4863f5cc74b2220"),

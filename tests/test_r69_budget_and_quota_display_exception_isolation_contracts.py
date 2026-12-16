@@ -37,7 +37,7 @@ ROUTE = "PVG-KIX"
 ROUTE_INFO = {"origin": "PVG", "destination": "KIX", "depart_date": "2099-10-01", "route_type": "international"}
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
-    "analyzer.py": (580267, "8c0651bea74c56cf8e2dc327b15dbce84fffcf9de04dfba815d906c0b3667dc2"),
+    "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
     "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "request_cache.py": (53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"),
     "collection_plan.py": (40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),
@@ -338,7 +338,7 @@ class TestTrack4Guards(unittest.TestCase):
             src = (ROOT / name).read_text(encoding="utf-8")
             self.assertEqual(len(src) - len(src.rstrip("\n")), count, name)
         locks = {**EXPECTED_MAIN_CHAIN_SHA256, **r61.NOTIFIER_SCOPES,
-                 "_round_trip_combo_tags": "911c1e261ba56ab11aa8b491db0ed4d9d9168c709b471baf715db1c9e97f6ec4"}
+                 "_round_trip_combo_tags": "65520009a2ed49aea80a7d53d40861f1611a98546ae0581e7fb60805bdfccf63"}
         self.assertEqual(len(locks), 12)
         text = (ROOT / "notifier.py").read_text(encoding="utf-8")
         funcs = {n.name: n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef)}

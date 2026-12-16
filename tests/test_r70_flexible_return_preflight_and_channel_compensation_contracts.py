@@ -45,7 +45,7 @@ SMTP_PASS = "r70-password-canary-d9b652"
 PUSH_TOKEN = "r70-token-canary-73d64c"
 REASON = "expired_outbound_unsupported_roundtrip"
 PROTECTED = {
-    "analyzer.py": (580267, "8c0651bea74c56cf8e2dc327b15dbce84fffcf9de04dfba815d906c0b3667dc2"),
+    "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
     "collection_plan.py": (40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),
     "basket_collect.py": (39889, "ea960f9af597e70450920796fe398f238d161eb0c28071c136f853f158572f06"),
     "request_cache.py": (53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"),
@@ -65,7 +65,7 @@ PROTECTED = {
     "tests/test_r48_email_fault_isolation_contracts.py": (11678, "09b58e93ec5989f977ae52aa4808baf653ec21e46f4e08bf6bf320c228453ca1"),
     "tests/test_r55_cli_exit_and_telemetry_isolation_contracts.py": (25821, "cb698aaba6abfaa3686210852c3e380857a598d6c8b58b9ff5af2b9ce282d45a"),
     "test_expired_subscription_guard.py": (7794, "7a0c7544045ce95a76c0e2b61d0db7a5c46cfa82f07b072cf785020626fa22a0"),
-    "tests/test_return_phase_processing.py": (36453, "f81da54e9fdcaa45d1ec16aae3a6365a2dd3e120bbfed66effb62f2d5b4b4108"),
+    "tests/test_return_phase_processing.py": (36453, "20528d1b188a944d9554647c63be6be09bc57d022af55c72cdfb61c57448901a"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),
 }
 

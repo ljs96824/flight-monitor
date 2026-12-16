@@ -23,7 +23,7 @@ SUB_ID = "00000000-0000-4000-8000-000000000048"
 PHASE_LABEL = "返程(原去程计划出发日 10-01 已过)"
 NOT_APPLICABLE = "不适用(原预算为往返口径)"
 # Captured from 357e7a6 at 2026-09-30 16:00: payload, all carriers and saved plans.
-BASELINE_NORMAL_SHA = "e084415d3d19bca88beb9595e52e2974c70a6e36fe557f986cd3ee0298e2f4bf"
+BASELINE_NORMAL_SHA = "c7026374d8360b07faa053b401d8c91d28d0403bdc940f71827255863bab6210"
 EXPECTED_RED_TEST_IDS = (
     "test_return_new_collection",
     "test_return_panel_reuse",

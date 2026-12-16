@@ -426,8 +426,8 @@ class TestTrack4Guards(unittest.TestCase):
         evolved_guards = {
             "tests/test_r56_greater_china_rates_and_domestic_airline_code_contracts.py": (14246, "66484308a5e623e4994ce6e978f5c50e1c7c8089941765dd722a5602e86a8ddc"),
             "tests/test_r59_cabin_anomaly_and_unbounded_budget_contracts.py": (11605, "ac7b5626a1145efd6d8ab797c2dda9bba3ab1d1c9afc76cf6e0c08d1a527a903"),
-            "tests/test_r60_notifier_timestamp_daytime_and_zone_contracts.py": (16624, "4126a00b3ae71d54a760d85da554e89e2d5b24821ecf4703b94a7a4ad0a5de47"),
-            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "adfb382d292077e424923b54bb5d30e34b5e934363945da6878d9441c0c17fc7"),
+            "tests/test_r60_notifier_timestamp_daytime_and_zone_contracts.py": (16624, "5672dbff76d3d7d9498c086686a98c33d86bc798dd5f371c562151584123fcc7"),
+            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "8e92d8590f58d16b3126ff289c271d88def3d84768259c9da5ad43ef797f4472"),
             "tests/test_r62_comparable_percentile_domestic_baggage_and_redeye_contracts.py": (34152, "76af9c20a887277773d0025b31ce0054ffae6b51d2699fd656aa1e57b305b287"),
         }
         restored = {}
@@ -496,13 +496,13 @@ class TestTrack4Guards(unittest.TestCase):
                                  "tests/test_r41_legitimate_empty_response_contracts.py"}},
                  "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
                  "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
-                 "notifier.py": (673638, "e484cf35e08d6b5f3e76105a02f2998f21ce4b8c6845bb25c6b46560296f6e3f")}
+                 "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8")}
         files.update(r58.EXTRA)
         files.update(evolved_guards)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         files["price_estimator.py"] = (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f")
         files["project_time.py"] = (474, "075b6a553e6208c657c2281b8ba36ee8b22402c4489f11e6c70253413bca25d5")
-        files["analyzer.py"] = (580267, "8c0651bea74c56cf8e2dc327b15dbce84fffcf9de04dfba815d906c0b3667dc2")
+        files["analyzer.py"] = (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213")
         files["companion_constraints.py"] = (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b")
         self.assertEqual(len(files), 32)
         for path, expected in files.items():

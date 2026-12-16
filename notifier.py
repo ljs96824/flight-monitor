@@ -675,12 +675,11 @@ def _status_availability_label(flight: dict | None) -> str:
 
 def _single_leg_comparison(flight, route_info=None, analysis_result=None):
     flight, route_info, analysis_result = flight or {}, route_info or {}, analysis_result or {}
+    target = _positive_action_amount(_preference_value(route_info, analysis_result, "target_price"))
     if "target_compare_price" in flight:
-        target = _to_float(_preference_value(route_info, analysis_result, "target_price"))
-        return flight.get("target_compare_price"), target
-    target = _to_float(_preference_value(route_info, analysis_result, "target_price"))
+        return _positive_action_amount(flight.get("target_compare_price")), target
     if target is None:
-        return _to_float(flight.get("price")), None
+        return _positive_action_amount(flight.get("price")), None
     preferences = {key: _preference_value(route_info, analysis_result, key) for key in
                    ("cabin_arrangement", "max_budget_scope", "target_price_scope", "budget_scope", "passengers", "route_type")}
     _, target_scope = resolve_effective_budget_scopes(preferences)
@@ -3242,9 +3241,9 @@ def _round_trip_combo_tags(combo: dict, route_info: dict, confidence: dict | Non
     if domestic_tags:
         return _append_status_tag(" | ".join(domestic_tags[:4]), lcc_tag)
 
-    total = _to_float(combo.get("total_price"))
-    target = _to_float(route_info.get("target_price"))
-    max_budget = _to_float(route_info.get("max_budget") or route_info.get("budget"))
+    total = _positive_action_amount(combo.get("total_price"))
+    target = _positive_action_amount(route_info.get("target_price"))
+    max_budget = _positive_action_amount(route_info.get("max_budget")) or _positive_action_amount(route_info.get("budget"))
     budget_scope = _normalize_payload_budget_scope(
         route_info.get("max_budget_scope") or route_info.get("budget_scope")
     )
@@ -3264,12 +3263,15 @@ def _round_trip_combo_tags(combo: dict, route_info: dict, confidence: dict | Non
             price_label = "预算内"
         elif decision["status"] == "over_budget":
             price_label = "超预算"
-        elif target and total <= target * 1.05:
-            price_label = "接近理想"
-        elif target and total <= target * 1.25:
-            price_label = "价格中等"
+        elif decision["status"] == "above_target":
+            if total <= target * 1.05:
+                price_label = "接近理想"
+            elif total <= target * 1.25:
+                price_label = "价格中等"
+            else:
+                price_label = "高于理想"
         else:
-            price_label = "价格偏高"
+            price_label = "价格待判断"
 
     availability_labels = [_status_availability_label(flight) for flight in legs if flight]
     availability_labels = [label for label in availability_labels if label]
@@ -6162,11 +6164,12 @@ def _payload_price_policy_decision(
     price_scope=None,
     budget_decision=None,
 ) -> dict:
-    display = _to_float(display_price)
-    transaction = _to_float(transaction_price)
-    verify = _to_float(verify_price)
+    display = _positive_action_amount(display_price)
+    transaction = _positive_action_amount(transaction_price)
+    verify = _positive_action_amount(verify_price)
     target = _positive_action_amount(target_price)
     max_p = _positive_action_amount(max_price)
+    has_benchmark = target is not None or max_p is not None
 
     is_over_budget = (
         bool(budget_decision.get("is_over_budget"))
@@ -6205,13 +6208,14 @@ def _payload_price_policy_decision(
     if above_target and display is not None and target is not None and display > target * 1.05:
         return {"conclusion": ABOVE_TARGET_EXECUTION_COPY, "reason": ABOVE_TARGET_EXECUTION_COPY, "push_type_hint": None}
 
-    if transaction is not None and verify is not None and transaction <= verify:
+    if has_benchmark and transaction is not None and verify is not None and transaction <= verify:
         return {
             "conclusion": "可以购买前验证",
             "reason": "预估实付价不高于本次验证购买价（你的设置）",
             "push_type_hint": None,
         }
-    if display is not None and verify is not None and display <= verify and transaction is not None and transaction > verify:
+    if (has_benchmark and display is not None and verify is not None
+            and transaction is not None and display <= verify < transaction):
         return {
             "conclusion": "值得验证，不建议直接下单",
             "reason": "搜索参考价达标，但预估实付价高于验证购买价（你的设置）",
