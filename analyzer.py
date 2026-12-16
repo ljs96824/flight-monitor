@@ -8008,7 +8008,7 @@ def generate_decision_summary(
     elif target and lowest <= target * 1.05:
         price_judgment = "接近理想价"
     elif max_b and lowest <= max_b:
-        price_judgment = "在预算内但高于理想价"
+        price_judgment = "在预算内但高于理想价" if target is not None else "在预算内"
     elif max_b is None and target:
         price_judgment = "高于理想区间"
     else:
@@ -8105,9 +8105,9 @@ def _insufficient_history_copy(prices) -> str:
 
 def build_budget_gap(display_price, max_price=None, ideal_price=None) -> dict:
     """Return positive budget gaps for user-facing notification copy."""
-    current = _to_float(display_price)
-    max_p = _to_float(max_price)
-    ideal = _to_float(ideal_price)
+    current = _finite_positive_amount(display_price)
+    max_p = _finite_positive_amount(max_price)
+    ideal = _finite_positive_amount(ideal_price)
     items = []
     over_max = None
     over_ideal = None
@@ -8168,8 +8168,9 @@ def build_next_step_guidance(
     trip_rigidity=None,
 ) -> dict:
     """Build the three user choices after an over-budget or rising-price alert."""
-    current = _to_float(display_price)
-    max_p = _to_float(max_price)
+    current = _finite_positive_amount(display_price)
+    max_p = _finite_positive_amount(max_price)
+    ideal = _finite_positive_amount(ideal_price)
     scenario_values = scenarios or []
     if isinstance(scenario_values, str):
         scenario_values = [scenario_values]
@@ -8178,7 +8179,12 @@ def build_next_step_guidance(
         key in scenario_text.lower()
         for key in ("business", "meeting", "important", "商务", "会议", "重要")
     )
-    watch_target = max_p if max_p is not None else _to_float(ideal_price)
+    watch_target = max_p if max_p is not None else ideal
+    adjust_summary = (
+        "当前日期偏贵,换日期可能更便宜"
+        if watch_target is not None
+        else "未设预算基准,可补充理想价/最高预算或对比临近日期价格"
+    )
     watch_summary = (
         f"系统会在跌破¥{watch_target:,.0f}时提醒你"
         if watch_target is not None
@@ -8195,7 +8201,7 @@ def build_next_step_guidance(
         "rigid": rigid,
         "items": [
             {"label": "继续监控等降价", "summary": watch_summary, "action": "保持监控"},
-            {"label": "调整预算或日期", "summary": "当前日期偏贵,换日期可能更便宜", "action": "修改监控"},
+            {"label": "调整预算或日期", "summary": adjust_summary, "action": "修改监控"},
             {"label": "因刚需必须出行", "summary": verify_summary, "action": "验证方案A渠道"},
         ],
     }
@@ -8992,8 +8998,8 @@ def evaluate_purchase_budget(
             budget_scope or price_scope,
         )
 
-    current = _to_float(unit_roundtrip)
-    target = _to_float(target_price)
+    current = _finite_positive_amount(unit_roundtrip)
+    target = _finite_positive_amount(target_price)
     maximum = _finite_positive_amount(max_budget)
     if current is None:
         status = "no_price"
@@ -9031,11 +9037,12 @@ def build_execution_advice(
     budget_scope=None,
 ) -> dict:
     """Describe whether the current plan is executable, using estimated/checkout price concepts."""
-    display = _to_float(display_price)
-    transaction = _to_float(transaction_price)
-    verify = _to_float(verify_price)
+    display = _finite_positive_amount(display_price)
+    transaction = _finite_positive_amount(transaction_price)
+    verify = _finite_positive_amount(verify_price)
     target = _finite_positive_amount(target_price)
     max_p = _finite_positive_amount(max_price)
+    has_benchmark = target is not None or max_p is not None
     push_type_text = str(push_type or "")
     budget_decision = budget_decision or evaluate_purchase_budget(
         display,
@@ -9070,11 +9077,34 @@ def build_execution_advice(
                 "summary": "搜索参考价仍在理想价内（你的设置），但近期呈上涨趋势",
                 "condition": f"支付页最终价≤¥{verify:,.0f}，且含托运行李" if verify else "以支付页最终价和票规为准",
             }
+        elif target is not None:
+            return {
+                "label": "继续监控",
+                "conclusion": "价格已高于你的理想价且在上涨，建议继续观察，暂不建议买入",
+                "summary": "涨价风险存在，但当前搜索参考价已高于理想入手价（你的设置）",
+                "condition": f"支付页最终价≤¥{verify:,.0f}，且含托运行李" if verify else "等待价格回落到理想区间",
+            }
+        elif max_p is not None:
+            return {
+                "label": "可验证后决定",
+                "conclusion": "价格仍在你的最高预算内，但近期存在涨价风险，可验证后决定",
+                "summary": "搜索参考价未超过最高可接受价（你的设置），但近期存在涨价风险",
+                "condition": f"支付页最终价≤¥{verify or max_p:,.0f}，且含托运行李",
+            }
+        else:
+            return {
+                "label": "待确认",
+                "conclusion": "未设置预算基准，临近出发存在涨价风险，请核实支付页后判断",
+                "summary": "未设置预算基准，暂不判断价格高低，仅提示涨价风险",
+                "condition": "以支付页最终价、托运行李和票规为准",
+            }
+
+    if not has_benchmark:
         return {
-            "label": "继续监控",
-            "conclusion": "价格已高于你的理想价且在上涨，建议继续观察，暂不建议买入",
-            "summary": "涨价风险存在，但当前搜索参考价已高于理想入手价（你的设置）",
-            "condition": f"支付页最终价≤¥{verify:,.0f}，且含托运行李" if verify else "等待价格回落到理想区间",
+            "label": "待确认",
+            "conclusion": "可以观察",
+            "summary": "未设置预算基准，请结合历史行情并以支付页最终价和票规为准",
+            "condition": "以支付页最终价和票规为准",
         }
 
     if transaction is not None and verify is not None and transaction <= verify:
@@ -11807,19 +11837,26 @@ def analyze_roundtrip_prices(
 
 
 def _roundtrip_budget_advice(roundtrip_lowest, target_price=None, max_budget=None, budget_is_roundtrip: bool = False) -> str:
-    total = _to_float(roundtrip_lowest)
-    target = _to_float(target_price)
-    max_b = _to_float(max_budget)
+    total = _finite_positive_amount(roundtrip_lowest)
+    target = _finite_positive_amount(target_price)
+    max_b = _finite_positive_amount(max_budget)
     if total is None:
         return ""
-    target_total = target if budget_is_roundtrip and target else (target * 2 if target else None)
-    max_total = max_b if budget_is_roundtrip and max_b else (max_b * 2 if max_b else None)
-    if target_total and total <= target_total:
-        return f"往返总价¥{total:,.0f}已低于理想总价¥{target_total:,.0f}，建议锁定"
-    if max_total and total <= max_total:
-        return "往返总价在预算内但高于理想价，可继续观望"
-    if max_total and total > max_total:
+    factor = 1 if budget_is_roundtrip else 2
+    target_total = target * factor if target is not None else None
+    max_total = max_b * factor if max_b is not None else None
+    if max_total is not None and total > max_total:
         return "往返总价超出预算，建议等待降价"
+    if target_total is not None and total <= target_total:
+        return f"往返总价¥{total:,.0f}已低于理想总价¥{target_total:,.0f}，建议锁定"
+    if max_total is not None:
+        if target_total is None:
+            return "往返总价在预算内，可结合出行需求继续观察"
+        return "往返总价在预算内但高于理想价，可继续观望"
+    if target_total is not None:
+        if total <= target_total * 1.05:
+            return "往返总价接近理想价，可核实支付页后决定"
+        return ABOVE_TARGET_EXECUTION_COPY
     return ""
 
 

@@ -227,10 +227,10 @@ class TestTrack4Guards(unittest.TestCase):
                 "detect_price_anomalies": "d42ce8b6c0e0a1a5e993b02131c7b8a6c9c5475a958d1012c4acd9d1dd65d102",
                 "price_tolerance_advice": "7165919aca631da7d0a752ff25ac745c363a28f4c4c8ac9140d8d6ae7b2725d4",
                 "calc_execution_grade": "ffb34683a2bdad4bc98ca2e3e907b2f345453eae62d1d37e1a1f75edd827f80e",
-                "generate_decision_summary": "987b500f6c4398bb394dd69b3bde237cc4bbd2c9eaa4e375e669e09d2bd1f48c",
-                "evaluate_purchase_budget": "b825ff8a5ad40989462cadf96124ef5b1ade73e749dbe27115fd6be21c6ab268"}),
+                "generate_decision_summary": "528f28c0f00d7907097315e07bf008233935e5d355b3de712bfda4b47464c78e",
+                "evaluate_purchase_budget": "9a4529c88eff6af0d40a262b4420734f6aed1e771923bad60b103534e1474d9b"}),
                 (source, {**EXPECTED_MAIN_CHAIN_SHA256,
-                          "_round_trip_combo_tags": "911c1e261ba56ab11aa8b491db0ed4d9d9168c709b471baf715db1c9e97f6ec4"})):
+                          "_round_trip_combo_tags": "65520009a2ed49aea80a7d53d40861f1611a98546ae0581e7fb60805bdfccf63"})):
             nodes = {n.name: n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef)}
             for name, expected in locks.items():
                 self.assertEqual(digest(ast.get_source_segment(text, nodes[name]))[1], expected, name)
