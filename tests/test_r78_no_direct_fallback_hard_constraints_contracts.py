@@ -23,9 +23,9 @@ MESSAGE = "未找到直飞航班，以下为中转参考方案"
 PROTECTED = {
     "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
     "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
-    "web_form.py": (129363, "aef3456323a370922347b2c0ca4bae673f055117b3b2c9be396d7ccbb29b1c01"),
+    "web_form.py": (132908, "e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
-    "form_pages.py": (75710, "9457582a91815293c986d301a9aa23401f3841ef6a57be2ef4863f5cc74b2220"),
+    "form_pages.py": (77998, "f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02"),
     "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
     "mixed_cabin.py": (12079, "cca0d2a74398d924cc95774b9556aa4f7276b1aef020ecd3b846f16bb5260ce2"),
     "price_estimator.py": (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f"),

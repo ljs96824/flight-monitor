@@ -73,7 +73,7 @@ PROTECTED = {
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "research_cohort.py": (26878, "0becbaf2d12d9775d379240fc5f7782dd6356b01e165a45349da4a8190ecd801"),
     "basket_collect.py": (39889, "ea960f9af597e70450920796fe398f238d161eb0c28071c136f853f158572f06"),
-    "web_form.py": (129363, "aef3456323a370922347b2c0ca4bae673f055117b3b2c9be396d7ccbb29b1c01"),
+    "web_form.py": (132908, "e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
     "tests/test_r63_form_validation_and_quick_update_contracts.py": (37582, "a87a788d11f9cf2756e0620f657cc4be23797230ff6a8a6a9bae5439de3ac887"),
 }

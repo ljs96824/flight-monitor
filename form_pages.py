@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 from form_concepts import (
@@ -518,6 +519,12 @@ def _field_spec(name: str, values: Mapping, *, page_mode: str) -> dict:
         field_type = "number"
     else:
         field_type = _field_type(name)
+    field_min = 0 if name in NUMBER_FIELDS else None
+    if field_type == "number" and value not in (None, ""):
+        # 浏览器会清空非法的 number 值；保留原文供用户显式修正。
+        if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)", str(value).strip()):
+            field_type = "text"
+            field_min = None
     selected_values = _as_list(value) if field_type == "multi" else []
     selected_candidates = selected_values if field_type == "multi" else [str(value)]
     known_values = {str(option_value) for option_value, _ in options}
@@ -574,7 +581,7 @@ def _field_spec(name: str, values: Mapping, *, page_mode: str) -> dict:
         ],
         "required": required,
         "return_date_status": return_date_status,
-        "min": 0 if name in NUMBER_FIELDS else None,
+        "min": field_min,
         "visibility": (
             "notification-email"
             if name == "notification_email"
@@ -1333,6 +1340,8 @@ FORM_PAGE_TEMPLATE = r"""
         }
       }
       let syncedTeamAdults = '';
+      let adultAutoSyncedFromTeam = false;
+      let manualAdultBaseline = '1';
       function syncBusinessTeamAdults(source) {
         const teamInput = field('team_passenger_count');
         const adultInput = field('adult_count');
@@ -1344,25 +1353,54 @@ FORM_PAGE_TEMPLATE = r"""
             .some(name => field(name)?.checked);
         const pureAdult = ['child_count', 'elderly_count', 'infant_count']
           .every(name => Number(scalar(name)) === 0);
-        if (pageMode !== 'full' || scalar('monitor_mode') !== 'precise' || !business || !pureAdult) {
+        if (pageMode !== 'full' || scalar('monitor_mode') !== 'precise') {
           syncedTeamAdults = '';
+          adultAutoSyncedFromTeam = false;
           return;
         }
         const team = scalar('team_passenger_count');
         const adult = scalar('adult_count');
         const positive = value => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
-        if (source === 'team' && positive(team) && (!adult || adult === '1' || adult === syncedTeamAdults)) {
+        if (source === 'adult') {
+          adultAutoSyncedFromTeam = false;
+          if (positive(adult)) manualAdultBaseline = adult;
+          else if (!adult) manualAdultBaseline = '1';
+          if (business && pureAdult && positive(adult) && team && team === syncedTeamAdults) {
+            teamInput.value = adult;
+            syncedTeamAdults = adult;
+            updateMixedCabinVisibility(false);
+          }
+          return;
+        }
+        if (business && !pureAdult) {
+          syncedTeamAdults = '';
+          adultAutoSyncedFromTeam = false;
+          return;
+        }
+        if (!business || (source === 'team' && !positive(team))) {
+          // 退出商务或清空团队时仅撤销自动填入的成人数。
+          if (adultAutoSyncedFromTeam && adult === syncedTeamAdults) {
+            adultInput.value = manualAdultBaseline || '1';
+            updateMixedCabinVisibility(false);
+          }
+          syncedTeamAdults = '';
+          adultAutoSyncedFromTeam = false;
+          if (!business && positive(scalar('adult_count'))) manualAdultBaseline = scalar('adult_count');
+          return;
+        }
+        if (source === 'initial') {
+          adultAutoSyncedFromTeam = positive(team) && team === adult;
+          syncedTeamAdults = adultAutoSyncedFromTeam ? team : '';
+          manualAdultBaseline = !adultAutoSyncedFromTeam && positive(adult) ? adult : '1';
+        } else if (source === 'team' && positive(team)
+                   && (!adult || adult === '1' || adult === syncedTeamAdults || adultAutoSyncedFromTeam)) {
+          if (!adultAutoSyncedFromTeam) manualAdultBaseline = positive(adult) ? adult : '1';
           adultInput.value = team;
           syncedTeamAdults = team;
+          adultAutoSyncedFromTeam = true;
           updateMixedCabinVisibility(false);
-        } else if (source === 'adult' && positive(adult) && team && team === syncedTeamAdults) {
-          teamInput.value = adult;
-          syncedTeamAdults = adult;
-          updateMixedCabinVisibility(false);
-        } else if (positive(team) && team === adult) {
-          syncedTeamAdults = team;
-        } else if (source === 'team' && !positive(team)) {
-          syncedTeamAdults = '';
+        } else if (source === 'context' && !adultAutoSyncedFromTeam && positive(adult) && !positive(team)) {
+          manualAdultBaseline = adult;
         }
       }
       function updateMixedCabinVisibility(preserveInitial = false) {
@@ -1434,6 +1472,14 @@ FORM_PAGE_TEMPLATE = r"""
       fields('travel_scenario').forEach(element => {
         element.addEventListener('change', updatePassengerProfile);
         element.addEventListener('change', updateBusinessVisibility);
+        element.addEventListener('change', () => syncBusinessTeamAdults('context'));
+      });
+      ['trip_natures', 'same_day_round_trip', 'invoice_context', 'invoice_needed', 'invoice_special_vat',
+       'invoice_cabin_limit', 'child_count', 'elderly_count', 'infant_count'].forEach(name => {
+        field(name)?.addEventListener('change', () => syncBusinessTeamAdults('context'));
+        if (name.endsWith('_count')) {
+          field(name)?.addEventListener('input', () => syncBusinessTeamAdults('context'));
+        }
       });
       field('notification_method')?.addEventListener('change', updateEmailVisibility);
       field('transfer_policy')?.addEventListener('change', () => updateTransferVisibility(false));
