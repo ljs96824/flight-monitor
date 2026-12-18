@@ -37,11 +37,11 @@ LEGITIMATE = {
     "logs/rounds/20260826.log": ("evidence", b"round fixture\n"),
 }
 PROTECTED = {
-    "main.py": (187418, "be56cef2668940fe3016575df73d9225d72bb1accb6fc23bc5c5992f2bb9261c"),
+    "main.py": (190019, "76323aa42a86f6e4849bd60e341776ea2bb94084baed9d9ea1cdf15ee0ba4b5f"),
     "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
     "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
-    "delivery_receipts.py": (5701, "cf136d55f6b7c4d9057951f70b961be18fe161815965bdc134d829bbec81ffaa"),
+    "delivery_receipts.py": (8626, "6aaa1e1711970d653dbdb7811e2f33075821a62aef9e51659f7760b383384202"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),
     "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),
@@ -58,7 +58,7 @@ PROTECTED = {
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
     "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (24967, "912d2bda36ec448e4f78118be811858a3730e4a128a48058ffcf07b12c851830"),
+    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (25116, "4260e00c7da6a70edbbc6ddafcff72a5f3f9e3ffa62b3130eafbfda24ebd8a4b"),
 }
 
 
