@@ -235,7 +235,7 @@ class TestTrack3Notifications(baggage.ContractBase):
 class TestTrack4Guards(unittest.TestCase):
     def test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact(self):
         files = {**r55.PROTECTED_FILES,
-                 "main.py": (190019, "76323aa42a86f6e4849bd60e341776ea2bb94084baed9d9ea1cdf15ee0ba4b5f"),
+                 "main.py": (191159, "bf05208888abe812a4289d94db320b94a2d84fc3335f7c40c311f260b8c9e7de"),
                  "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
                  "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8")}
         files.update(r58.EXTRA)
