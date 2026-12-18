@@ -9,6 +9,7 @@ if __name__ == "__main__":
         "run_web.py 提供回环默认绑定与显式公网授权门。"
     )
 
+import copy
 import math
 import os
 import queue
@@ -39,6 +40,7 @@ from build_info import PROCESS_BUILD_INFO
 from cabin_allocation import (
     cabin_allocation_detail_label,
     cabin_allocation_from_form,
+    find_explicit_cabin_allocation,
     validate_cabin_allocation,
 )
 from companion_constraints import derive_companion_constraints
@@ -2826,9 +2828,87 @@ def index():
     return _render_form_page("quick")
 
 
+def _project_conflicting_team(record, edit_subscription_id):
+    """仅在编辑副本上解除团队人数联动，避免覆盖冲突的另一侧。"""
+    raw_team = next(
+        (layer["team_passenger_count"]
+         for layer in (record.get("hard_constraints"), record.get("constraints"), record)
+         if isinstance(layer, Mapping) and layer.get("team_passenger_count") is not None
+         and str(layer["team_passenger_count"]).strip()),
+        None,
+    )
+    sanitized = copy.deepcopy(record)
+    for layer in (sanitized, sanitized.get("hard_constraints"), sanitized.get("constraints")):
+        if isinstance(layer, dict):
+            layer["team_passenger_count"] = None
+    sanitized["_index"] = edit_subscription_id
+    try:
+        values = subscription_to_form_values(sanitized)
+    except ValueError:
+        # 损坏的乘客或分舱计数不能阻塞其余字段的投影。
+        for key in ("preferences", "soft_preferences", "constraints", "hard_constraints"):
+            layer = sanitized.get(key) or {}
+            allocation = layer.get("cabin_allocation") or {}
+            for counts in (layer.get("passengers"), allocation.get("business"), allocation.get("economy")):
+                if not isinstance(counts, dict):
+                    continue
+                for kind, value in counts.items():
+                    try:
+                        parse_strict_non_negative_int(value)
+                    except ValueError:
+                        counts[kind] = 0
+        values = subscription_to_form_values(sanitized)
+
+    if raw_team is not None:
+        values["team_passenger_count"] = (
+            str(raw_team).lower() if isinstance(raw_team, bool) else str(raw_team).strip()
+        )
+    if values["adult_count"] in (0, 1) and not any(
+        values[key] for key in ("child_count", "elderly_count", "infant_count")
+    ):
+        # 旧记录可能只有总人数。保留与团队人数不一致的总数，让未修复的提交仍被拒绝。
+        try:
+            team = parse_strict_non_negative_int(raw_team)
+        except ValueError:
+            team = None
+        for layer in (record.get("basic"), record.get("preferences"), record.get("soft_preferences"), record):
+            if not isinstance(layer, Mapping):
+                continue
+            try:
+                stored_total = parse_strict_non_negative_int(layer.get("passenger_count"))
+            except ValueError:
+                continue
+            if stored_total > 1 and stored_total != team:
+                values["adult_count"] = values["passenger_count"] = stored_total
+                break
+    return values
+
+
+def _subscription_edit_projection(record, edit_subscription_id):
+    try:
+        values = subscription_to_form_values({**record, "_index": edit_subscription_id})
+    except ValueError as exc:
+        return _project_conflicting_team(record, edit_subscription_id), str(exc)
+
+    try:
+        apply_default_rules(copy.deepcopy(record))
+        allocation = find_explicit_cabin_allocation(
+            record, record.get("hard_constraints"), record.get("constraints"),
+            record.get("preferences"), record.get("soft_preferences"),
+        )
+        if allocation is not None:
+            validate_cabin_allocation(allocation, {
+                kind: values[f"{kind}_count"] for kind in ("adult", "child", "elderly", "infant")
+            })
+    except ValueError as exc:
+        return values, str(exc)
+    return values, ""
+
+
 @app.get("/settings")
 def settings():
     edit_values = {}
+    edit_error = ""
     edit_index = None
     edit_arg = request.args.get("edit")
     if edit_arg not in (None, ""):
@@ -2845,11 +2925,9 @@ def settings():
         if subscription is None:
             abort(404)
         migrated, _details = migrate_subscription_defaults([subscription])
-        edit_values = subscription_to_form_values(
-            {**migrated[0], "_index": edit_subscription_id}
-        )
+        edit_values, edit_error = _subscription_edit_projection(migrated[0], edit_subscription_id)
         edit_index = edit_subscription_id
-    return _render_form_page("full", edit_values, edit_index=edit_index)
+    return _render_form_page("full", edit_values, edit_index=edit_index, form_error=edit_error)
 
 @app.get("/favicon.ico")
 def favicon():
