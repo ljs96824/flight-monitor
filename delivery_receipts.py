@@ -1,9 +1,12 @@
 """Bounded local delivery receipts; independent of notification transports."""
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime, timezone
+import hashlib
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,6 +24,7 @@ from local_file_lock import file_lock
 SCHEMA = "delivery_receipts_v1"
 MAX_STORED_EVENTS = 200
 MAX_COMPENSATION_ATTEMPTS = 3
+DEFAULT_EVENT_TTL_SECONDS = 12 * 3600
 CHANNELS = ("email", "pushplus")
 UNKNOWN_ERRORS = {
     "TimeoutError", "ReadTimeout", "WriteTimeout", "PoolTimeout", "RemoteProtocolError",
@@ -33,6 +37,65 @@ _RECENT = []
 
 def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def email_recipient_fingerprint(email) -> str:
+    norm = str(email or "").strip().lower()
+    return hashlib.sha256(f"email:{norm}".encode("utf-8")).hexdigest() if norm else ""
+
+
+def pushplus_recipient_fingerprint(goals=None, env=None) -> str:
+    goals = goals if isinstance(goals, Mapping) else {}
+    env_map = os.environ if env is None else env
+    token = str(goals.get("pushplus_token") or env_map.get("PUSHPLUS_TOKEN") or "").strip()
+    topic = str(goals.get("pushplus_topic") or goals.get("topic") or "").strip()
+    if not token and not topic:
+        return ""
+    return hashlib.sha256(f"pushplus:{token}|topic:{topic}".encode("utf-8")).hexdigest()
+
+
+def _quote_observed_at(frame):
+    for field in ("raw_payload", "delivery_payload"):
+        payload = frame.get(field)
+        if not isinstance(payload, Mapping):
+            continue
+        freshness = payload.get("data_freshness")
+        for value in (payload.get("collected_at"),
+                      freshness.get("collected_at") if isinstance(freshness, Mapping) else None):
+            if value and str(value).strip() not in ("", "时间待确认"):
+                return value
+    return None
+
+
+def _utc_time(value):
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed.astimezone(timezone.utc) if parsed.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def event_expired(event, now_iso):
+    created = _utc_time(event.get("created_at"))
+    now = _utc_time(now_iso)
+    return created is None or now is None or (now - created).total_seconds() > DEFAULT_EVENT_TTL_SECONDS
+
+
+def newer_event(events, index):
+    """Prefer append sequence. Legacy receipts are ordered by UTC instant, then position."""
+    newest = index
+    for pos, other in enumerate(events):
+        if pos == index or other["subscription_id"] != events[index]["subscription_id"]:
+            continue
+        previous = events[newest]
+        a, b = previous.get("event_seq"), other.get("event_seq")
+        if type(a) is not int or type(b) is not int:
+            a, b = _utc_time(previous.get("created_at")), _utc_time(other.get("created_at"))
+            if a is None or b is None:
+                continue
+        if (b, pos) > (a, newest):
+            newest = pos
+    return events[newest] if newest != index else None
 
 
 def begin_attempt(raw_payload, delivery_payload):
@@ -65,10 +128,14 @@ def retry_attempt():
 
 
 def new_event(frame, *, subscription_id, subscription_label, route, method, recipient_email,
-              pushplus_title, email_sent, pushplus_sent, aborted, error_channel):
+              pushplus_title, email_sent, pushplus_sent, aborted, error_channel, notification_goals=None):
     selected = {"email": {"email"}, "both": set(CHANNELS), "page_only": set()}.get(method, {"pushplus"})
     if not selected or not frame:
         return None
+    fingerprints = {
+        "email": email_recipient_fingerprint(recipient_email),
+        "pushplus": pushplus_recipient_fingerprint(notification_goals),
+    }
     channels = {}
     for channel, sent in zip(CHANNELS, (email_sent, pushplus_sent), strict=True):
         attempted = frame["attempts"].get(channel, {})
@@ -86,13 +153,15 @@ def new_event(frame, *, subscription_id, subscription_label, route, method, reci
             status, compensation = "rejected", "pending"
         channels[channel] = dict(
             status=status, compensation_state=compensation, compensation_attempts=0,
+            recipient_fingerprint=fingerprints[channel],
             reason_code=attempted.get("reason_code", status),
             error_type=attempted.get("error_type") or (aborted if channel == error_channel else None),
         )
     now = timestamp()
     return dict(
         event_id=uuid4().hex, created_at=now, updated_at=now, subscription_id=subscription_id,
-        subscription_label=subscription_label, route=route, method=method, recipient_email=recipient_email,
+        subscription_label=subscription_label, route=route, method=method,
+        quote_observed_at=_quote_observed_at(frame),
         pushplus_title=pushplus_title, snapshot_persisted=False,
         delivery_payload=frame["delivery_payload"], channels=channels,
     )
@@ -129,14 +198,19 @@ def write_ledger(path, ledger):
     write_text_atomic(path, json.dumps(clean, ensure_ascii=False, indent=2, default=str))
 
 
+def _append_event(events, event):
+    latest = max((e["event_seq"] for e in events if type(e.get("event_seq")) is int), default=0)
+    event["event_seq"] = max(latest, len(events)) + 1
+    return _trim([*events, event])
+
+
 def store_event(event, path):
     if path is None:
-        _RECENT.append(event)
-        _RECENT[:] = _trim(_RECENT)
+        _RECENT[:] = _append_event(_RECENT, event)
     else:
         with file_lock(path):
             ledger = read_ledger(path)
-            ledger["events"] = _trim([*ledger["events"], event])
+            ledger["events"] = _append_event(ledger["events"], event)
             write_ledger(path, ledger)
     if any(ch["status"] == "accepted" for ch in event["channels"].values()):
         _SNAPSHOT.set((event, path))

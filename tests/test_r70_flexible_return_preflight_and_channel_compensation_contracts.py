@@ -203,6 +203,7 @@ class BehaviorContracts(unittest.TestCase):
 
     def test_g03_both_channel_partial_failure_records_receipt_and_compensates_only_failed_pushplus_idempotently(self):
         self.assert_available()
+        self.subscriptions.write_text(json.dumps([sub_for("both")]), encoding="utf-8")
         for render_failure in (False, True):
             self.receipt.unlink(missing_ok=True)
             self.persist.reset_mock()
@@ -233,7 +234,7 @@ class BehaviorContracts(unittest.TestCase):
     def test_g04_mirror_email_compensation_single_channel_deferred_persist_and_page_only_exclusion(self):
         self.assert_available()
         with patch.object(main, "send_email", return_value=False), patch.object(main, "send", return_value=True):
-            self.assertTrue(self.deliver("both", ""))
+            self.assertTrue(self.deliver("both", TO))
         self.assert_channel("email", "rejected", "pending")
         self.subscriptions.write_text(json.dumps([sub_for("both")]), encoding="utf-8")
         self.persist.reset_mock()
@@ -322,7 +323,7 @@ class BehaviorContracts(unittest.TestCase):
 
     def test_g06_scheduled_batch_hook_retry_cap_fault_isolation_and_runtime_backup_restore_roundtrip(self):
         self.assert_available()
-        self.subscriptions.write_text("[]", encoding="utf-8")
+        self.subscriptions.write_text(json.dumps([excursion(notification_goals={"method": "pushplus"})]), encoding="utf-8")
         with patch.object(main, "send", return_value=False):
             self.assertIs(self.deliver("pushplus"), False)
         with patch.object(main, "send", return_value=True) as push:
