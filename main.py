@@ -3122,7 +3122,10 @@ def _process_subscription_locked(
             start_round_log_archive(round_id, root_dir=ROUND_LOG_ROOT)
             round_archive_started = True
         except Exception as exc:
-            safe_log(f"[轮档失败] round_id={round_id} 原因={type(exc).__name__}:{exc}")
+            try:
+                safe_log(f"[轮档失败] round_id={round_id} 原因={type(exc).__name__}:{exc}")
+            except Exception:
+                pass
 
 
     try:
@@ -3844,9 +3847,12 @@ def _process_subscription_locked(
 
     except Exception as e:
         try:
-            print(f"[处理失败] {type(e).__name__}: {e}")
-            print(traceback.format_exc())
-            logging.error(f"{route} 处理失败: {e}", exc_info=True)
+            try:
+                print(f"[处理失败] {type(e).__name__}: {e}")
+                print(traceback.format_exc())
+                logging.error(f"{route} 处理失败: {e}", exc_info=True)
+            except Exception:
+                pass
             _log_subscription_failure(
                 sub,
                 source_errors=_source_error_items(agg),
@@ -3876,7 +3882,10 @@ def _process_subscription_locked(
                 try:
                     end_round_log_archive(status=cleanup.status(round_status))
                 except Exception as exc:
-                    safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(exc).__name__}:{exc}")
+                    try:
+                        safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(exc).__name__}:{exc}")
+                    except Exception:
+                        pass
             if not primary_failed:
                 cleanup.raise_first_failure()
 
@@ -3998,18 +4007,30 @@ def run_cli(sync_remote: bool = True) -> int:
         require_subscriptions_file(SUBSCRIPTIONS_PATH)
         result = run(sync_remote=sync_remote)
     except SubscriptionInputMissing as exc:
-        safe_log(subscription_input_missing_line(exc))
+        try:
+            safe_log(subscription_input_missing_line(exc))
+        except Exception:
+            pass
         try:
             alert_subscription_input_missing(SUBSCRIPTIONS_PATH)
         except Exception as alert_exc:  # 告警失败不改变缺失结论(R9-2)
-            safe_log(f"[运维告警] 调用失败 原因={type(alert_exc).__name__}")
+            try:
+                safe_log(f"[运维告警] 调用失败 原因={type(alert_exc).__name__}")
+            except Exception:
+                pass
         return EXIT_SUBSCRIPTIONS_MISSING
     exit_code = _cli_exit_code_from_run_result(result)
     if exit_code == EXIT_SINGLEFLIGHT_BUSY:
-        safe_log(f"[计划任务] 本轮因单飞锁占用跳过 status=busy exit_code={exit_code}")
+        try:
+            safe_log(f"[计划任务] 本轮因单飞锁占用跳过 status=busy exit_code={exit_code}")
+        except Exception:
+            pass
     elif exit_code != EXIT_OK:
         status = result.get("status") if isinstance(result, dict) else "failed"
-        safe_log(f"[计划任务] 批次未全部成功 status={status} exit_code={exit_code}")
+        try:
+            safe_log(f"[计划任务] 批次未全部成功 status={status} exit_code={exit_code}")
+        except Exception:
+            pass
     return exit_code
 
 
@@ -4021,15 +4042,21 @@ def _run_locked(*, sync_remote: bool, round_id: str):
         except SubscriptionInputMissing:
             raise
         except Exception as exc:
-            logging.error(f"PythonAnywhere 订阅同步失败: {exc}")
-            print(f"[sync] PythonAnywhere 订阅同步失败，继续处理本地订阅: {exc}")
+            try:
+                logging.error(f"PythonAnywhere 订阅同步失败: {exc}")
+                print(f"[sync] PythonAnywhere 订阅同步失败，继续处理本地订阅: {exc}")
+            except Exception:
+                pass
 
     # 初始化
     init_db()
     try:
         compensate_pending_notifications()
     except Exception as exc:
-        safe_log(f"[渠道补偿] 执行异常 原因={type(exc).__name__}")
+        try:
+            safe_log(f"[渠道补偿] 执行异常 原因={type(exc).__name__}")
+        except Exception:
+            pass
     load_failures: list[dict] = []
     subscriptions = load_file_subscriptions(failures=load_failures)
     if not subscriptions and not load_failures:
@@ -4082,7 +4109,10 @@ def _run_locked(*, sync_remote: bool, round_id: str):
         start_round_log_archive(round_id, root_dir=ROUND_LOG_ROOT)
         round_archive_started = True
     except Exception as exc:
-        safe_log(f"[轮档失败] round_id={round_id} 原因={type(exc).__name__}:{exc}")
+        try:
+            safe_log(f"[轮档失败] round_id={round_id} 原因={type(exc).__name__}:{exc}")
+        except Exception:
+            pass
     plan_active = False
     round_context_tokens = None
     primary_failed = False
@@ -4131,18 +4161,27 @@ def _run_locked(*, sync_remote: bool, round_id: str):
             except Exception as exc:
                 processed_failed += 1
                 processing_exceptions += 1
-                _log_subscription_failure(sub, reason=f"{type(exc).__name__}: {exc}")
-                print(traceback.format_exc())
-                logging.error(
-                    f"订阅处理失败 {_subscription_label(sub)}: {exc}",
-                    exc_info=True,
-                )
+                try:
+                    _log_subscription_failure(sub, reason=f"{type(exc).__name__}: {exc}")
+                except Exception:
+                    pass
+                try:
+                    print(traceback.format_exc())
+                    logging.error(
+                        f"订阅处理失败 {_subscription_label(sub)}: {exc}",
+                        exc_info=True,
+                    )
+                except Exception:
+                    pass
                 continue
         round_status = (
             "ok" if processed_failed + preflight_failed == 0 else "partial" if processed_success else "failed"
         )
-        safe_log(_batch_result_line(processed_success, processed_failed, processing_exceptions,
-                                    preflight_skipped, preflight_failed, round_status))
+        try:
+            safe_log(_batch_result_line(processed_success, processed_failed, processing_exceptions,
+                                        preflight_skipped, preflight_failed, round_status))
+        except Exception:
+            pass
         if outcome_sink is not None:
             outcome_sink.update(status=round_status, round_id=round_id, checked=preflight_checked,
                                 skipped=preflight_skipped, preflight_failed=preflight_failed,
@@ -4164,12 +4203,18 @@ def _run_locked(*, sync_remote: bool, round_id: str):
             try:
                 end_round_log_archive(status=cleanup.status(round_status))
             except Exception as exc:
-                safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(exc).__name__}:{exc}")
+                try:
+                    safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(exc).__name__}:{exc}")
+                except Exception:
+                    pass
         if not primary_failed:
             cleanup.raise_first_failure()
 
-    safe_log(_preflight_summary_line(preflight_checked, preflight_skipped, preflight_failed))
-    logging.info("本轮执行完成")
+    try:
+        safe_log(_preflight_summary_line(preflight_checked, preflight_skipped, preflight_failed))
+        logging.info("本轮执行完成")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

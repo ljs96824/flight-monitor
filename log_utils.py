@@ -358,7 +358,8 @@ def start_round_log_archive(
     try:
         safe_log(
             f"===== [轮档开始] round_id={_round_log_state['round_id']} "
-            f"started_at={_round_log_state['started_at']} ====="
+            f"started_at={_round_log_state['started_at']} =====",
+            strict_io=True,
         )
     except BaseException:
         sys.stdout = original_stdout
@@ -397,7 +398,8 @@ def end_round_log_archive(*, status: str = "completed") -> None:
         return
     try:
         safe_log(
-            f"===== [轮档结束] round_id={state['round_id']} status={status} ====="
+            f"===== [轮档结束] round_id={state['round_id']} status={status} =====",
+            strict_io=True,
         )
     finally:
         sys.stdout = state["stdout"]
@@ -419,8 +421,8 @@ atexit.register(_close_run_log)
 atexit.register(end_round_log_archive)
 
 
-def safe_log(msg: object = "") -> None:
-    """脱敏诊断并避免控制台编码错误中止轮次。"""
+def safe_log(msg: object = "", *, strict_io: bool = False) -> None:
+    """普通诊断隔离输出故障；轮档边界标记必须向调用方报告写入失败。"""
     text = redact_text(msg)
     try:
         print(text)
@@ -428,8 +430,14 @@ def safe_log(msg: object = "") -> None:
         try:
             degraded = text.encode("ascii", "backslashreplace").decode("ascii")
             print(degraded)
+        except (OSError, ValueError):
+            if strict_io:
+                raise
         except Exception:
             pass
+    except (OSError, ValueError):
+        if strict_io:
+            raise
 
 
 def safe_log_json(label: object, payload, max_chars: int = 4096) -> None:
