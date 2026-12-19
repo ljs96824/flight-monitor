@@ -37,7 +37,7 @@ LEGITIMATE = {
     "logs/rounds/20260826.log": ("evidence", b"round fixture\n"),
 }
 PROTECTED = {
-    "main.py": (191869, "956dd9dc2c3e122f0818ff57b46e564f20c97fbb1e06b3b7e86194ec9d3bcb88"),
+    "main.py": (192949, "380a0bf7516b0a240ac82cec2f19714a9afda456634fe20fc396ef87951171e0"),
     "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
     "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
@@ -58,7 +58,7 @@ PROTECTED = {
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
     "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (25116, "4260e00c7da6a70edbbc6ddafcff72a5f3f9e3ffa62b3130eafbfda24ebd8a4b"),
+    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (25116, "94026ffd9446578c226222adde1c2002cfa45bbbfac19360ed6255526dd12fdf"),
 }
 
 

@@ -28,7 +28,7 @@ PROTECTED = {
     **r71.PROTECTED,
     "runtime_backup.py": (47264, "9f59777ef37c2b3192d845bac1f9c3dccd35f91dc24505ce80e07801e27322cb"),
     "tests/test_r71_runtime_artifact_classification_and_restore_contracts.py": (
-        19145, "a8487510bc509c6655b196acaee8e3333a3d95477a5cd7e01dc6a8ede6a52082",
+        19145, "0a17562d67e48fd80ede94a048746f487fb14e3a13061bef57c4d4c6753e3bd8",
     ),
 }
 

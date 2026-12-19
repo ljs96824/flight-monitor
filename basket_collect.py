@@ -682,7 +682,10 @@ def _run_basket_locked(
         start_round_log_archive(round_id, root_dir=round_log_root, now=now)
         round_archive_started = True
     except Exception as exc:
-        safe_log(f"[轮档失败] round_id={round_id} 原因={type(exc).__name__}:{exc}")
+        try:
+            safe_log(f"[轮档失败] round_id={round_id} 原因={type(exc).__name__}:{exc}")
+        except Exception:
+            pass
     try:
         settings = settings or load_collection_settings(
             CONFIG_PATH,
@@ -701,9 +704,18 @@ def _run_basket_locked(
         _close_round_archive_after_setup_failure(round_archive_started, round_id, exc)
         raise
     if research_strategy == "cohort_v2" and not cohort_enabled:
-        safe_log("[篮子跳过] 原因=研究采样运行态已停用,用户监控继续")
+        try:
+            safe_log("[篮子跳过] 原因=研究采样运行态已停用,用户监控继续")
+        except Exception:
+            pass
         if round_archive_started:
-            end_round_log_archive(status="blocked")
+            try:
+                end_round_log_archive(status="blocked")
+            except Exception as close_exc:
+                try:
+                    safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(close_exc).__name__}:{close_exc}")
+                except Exception:
+                    pass
         return {
             "status": "blocked",
             "reason": "research_runtime_disabled",
@@ -735,15 +747,18 @@ def _run_basket_locked(
                 if quota.get("guard_triggered"):
                     state = _persist_state(Path(state_path), state, state_revision)
                     state_revision = int(state["revision"])
-                safe_log("[篮子跳过] 原因=研究采样硬门未通过")
+                try:
+                    safe_log("[篮子跳过] 原因=研究采样硬门未通过")
+                except Exception:
+                    pass
                 if round_archive_started:
                     try:
                         end_round_log_archive(status="blocked")
-                    except Exception as exc:
-                        safe_log(
-                            f"[轮档失败] round_id={round_id} "
-                            f"关闭失败={type(exc).__name__}:{exc}"
-                        )
+                    except Exception as close_exc:
+                        try:
+                            safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(close_exc).__name__}:{close_exc}")
+                        except Exception:
+                            pass
                 return {
                     "status": "blocked",
                     "reason": "research_hard_gate",
@@ -763,9 +778,18 @@ def _run_basket_locked(
                 state_revision = int(state["revision"])
             basket_requests = _basket_requests(state)
     except ResearchStateConflict as exc:
-        safe_log(f"[研究状态冲突] round={round_id} {exc} 本轮研究进度不推进")
+        try:
+            safe_log(f"[研究状态冲突] round={round_id} {exc} 本轮研究进度不推进")
+        except Exception:
+            pass
         if round_archive_started:
-            end_round_log_archive(status="blocked")
+            try:
+                end_round_log_archive(status="blocked")
+            except Exception as close_exc:
+                try:
+                    safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(close_exc).__name__}:{close_exc}")
+                except Exception:
+                    pass
         return {
             "status": "blocked",
             "reason": "research_state_conflict",
@@ -971,7 +995,10 @@ def _run_basket_locked(
             written = count_observations_for_round(round_id, db_path)
         except Exception as exc:
             written = 0
-            safe_log(f"[篮子失败] route=summary 原因=观测计数失败:{exc}")
+            try:
+                safe_log(f"[篮子失败] route=summary 原因=观测计数失败:{exc}")
+            except Exception:
+                pass
         cleanup.step("请求统计与台账核对", print_request_cache_stats)
         if plan_active:
             cleanup.step("解除采集计划", deactivate_collection_plan)
@@ -983,13 +1010,19 @@ def _run_basket_locked(
             if failed == 0 and not ledger_degraded and not research_state_conflict
             else "partial"
         )
-        safe_log(f"[篮子完成] 队列={queues} 成功={success} 失败={failed} 总写入={written}")
+        try:
+            safe_log(f"[篮子完成] 队列={queues} 成功={success} 失败={failed} 总写入={written}")
+        except Exception:
+            pass
         cleanup.step("日志保留演练", log_retention_dry_run, BASE_DIR, config_path=CONFIG_PATH)
         if round_archive_started:
             try:
                 end_round_log_archive(status=cleanup.status(round_status))
             except Exception as exc:
-                safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(exc).__name__}:{exc}")
+                try:
+                    safe_log(f"[轮档失败] round_id={round_id} 关闭失败={type(exc).__name__}:{exc}")
+                except Exception:
+                    pass
         if not primary_failed:
             cleanup.raise_first_failure()
 
@@ -1038,7 +1071,10 @@ def main(argv=None) -> int:
         _load_environment()
         summary = run_basket(workload_class=CANARY if args.canary else RESEARCH_COHORT)
     except Exception as exc:
-        safe_log(f"[篮子失败] route=bootstrap 原因={exc}")
+        try:
+            safe_log(f"[篮子失败] route=bootstrap 原因={exc}")
+        except Exception:
+            pass
         return 1
     return 0 if summary["failed"] == 0 else 1
 
