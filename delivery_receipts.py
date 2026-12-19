@@ -1,4 +1,4 @@
-"""Bounded local delivery receipts; independent of notification transports."""
+"""Local delivery receipts with bounded history and lossless unresolved work."""
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -21,6 +21,7 @@ from atomic_json_store import (
     write_text_atomic,
 )
 from local_file_lock import file_lock
+from log_utils import redact_text, safe_log_json
 
 
 SCHEMA = "delivery_receipts_v1"
@@ -29,6 +30,14 @@ MAX_STORED_BASELINES = 500
 MAX_COMPENSATION_ATTEMPTS = 3
 DEFAULT_EVENT_TTL_SECONDS = 12 * 3600
 CHANNELS = ("email", "pushplus")
+ACTIVE_COMPENSATION_STATES = frozenset({"pending", "manual_review_blocked"})
+SETTLED_COMPENSATION_STATES = frozenset({
+    "none", "compensated", "exhausted", "cancelled", "expired", "superseded",
+})
+_CAPACITY_COUNTS = (
+    "active_count", "pending_count", "blocked_count", "settled_count", "stored_count",
+    "overflow_count", "max_stored_events",
+)
 UNKNOWN_ERRORS = {
     "TimeoutError", "ReadTimeout", "WriteTimeout", "PoolTimeout", "RemoteProtocolError",
     "SMTPServerDisconnected", "EOFError", "ConnectionResetError", "BrokenPipeError",
@@ -193,6 +202,12 @@ def read_ledger(path):
     baselines = ledger.setdefault("baselines", {})
     if not isinstance(baselines, dict) or not all(isinstance(row, dict) for row in baselines.values()):
         raise ValueError("Unexpected delivery receipt ledger schema")
+    if "capacity_status" in ledger:
+        cap = ledger["capacity_status"]
+        if (not isinstance(cap, dict) or cap.get("state") not in ("normal", "active_overflow")
+                or type(cap.get("overflow")) is not bool
+                or any(type(cap.get(k)) is not int or cap[k] < 0 for k in _CAPACITY_COUNTS)):
+            raise ValueError("Unexpected delivery receipt ledger schema")
     return ledger
 
 
@@ -273,14 +288,24 @@ def record_baseline_persisted(ledger, event, *, now_iso=None):
     _trim_baselines(ledger)
 
 
+def is_manual_review_blocked(state):
+    # A manual cancellation settles the channel without rewriting transport history.
+    compensation = state.get("compensation_state")
+    return compensation == "manual_review_blocked" or (
+        state.get("status") == "timeout_unknown" and compensation not in SETTLED_COMPENSATION_STATES
+    )
+
+
+def is_active_event(event) -> bool:
+    return any(ch.get("compensation_state") in ACTIVE_COMPENSATION_STATES or is_manual_review_blocked(ch)
+               for ch in event.get("channels", {}).values())
+
+
 def _trim(events):
-    active = [
-        e for e in events if any(c["compensation_state"] in {"pending", "manual_review_blocked"}
-                                 for c in e["channels"].values())
-    ][-MAX_STORED_EVENTS:]
+    active = [e for e in events if is_active_event(e)]
     chosen = {e["event_id"] for e in active}
     for e in reversed(events):
-        if len(chosen) == MAX_STORED_EVENTS:
+        if len(chosen) >= MAX_STORED_EVENTS:
             break
         chosen.add(e["event_id"])
     return [e for e in events if e["event_id"] in chosen]
@@ -298,20 +323,44 @@ def _append_event(ledger, event):
     rows = itertools.chain(events, baselines.values())
     latest = max((e["event_seq"] for e in rows if type(e.get("event_seq")) is int), default=0)
     event["event_seq"] = max(latest, len(events)) + 1
-    retained = _trim([*events, event])
-    if len(retained) <= len(events):
+    rebalance_ledger(ledger, candidates=[*events, event])
+
+
+def rebalance_ledger(ledger, *, candidates=None, now_iso=None) -> dict:
+    prev_cap = ledger.get("capacity_status") if isinstance(ledger.get("capacity_status"), Mapping) else {}
+    prev_overflow = prev_cap.get("overflow") is True
+    prev_active = prev_cap.get("active_count", 0)
+    source = list(ledger["events"]) if candidates is None else list(candidates)
+    baselines = ledger.setdefault("baselines", {})
+    retained = _trim(source)
+    if len(retained) < len(source):
         # A legacy v1 receipt may be the only copy of a generation about to rotate out.
         kept = {e["event_id"] for e in retained}
-        for old in events:
+        for old in source:
             if old["event_id"] not in kept and old.get("snapshot_persisted") is True:
                 scope = baseline_scope_key(old)
-                if scope not in baselines or is_strictly_newer(old, baselines[scope], events=events):
+                if scope not in baselines or is_strictly_newer(old, baselines[scope], events=source):
                     baselines[scope] = _watermark(old, old.get("updated_at") or old.get("created_at"))
     ledger["events"] = retained
     _trim_baselines(ledger)
+    active_count = sum(map(is_active_event, retained))
+    overflow = active_count > MAX_STORED_EVENTS
+    cap = ledger["capacity_status"] = dict(
+        state="active_overflow" if overflow else "normal", overflow=overflow,
+        active_count=active_count,
+        pending_count=sum(any(ch.get("compensation_state") == "pending" for ch in e["channels"].values())
+                          for e in retained),
+        blocked_count=sum(any(map(is_manual_review_blocked, e["channels"].values())) for e in retained),
+        settled_count=len(retained) - active_count, stored_count=len(retained),
+        overflow_count=max(0, active_count - MAX_STORED_EVENTS), max_stored_events=MAX_STORED_EVENTS,
+        updated_at=now_iso or timestamp(),
+    )
+    if overflow and (not prev_overflow or active_count > prev_active):
+        safe_log_json("[渠道回执][容量告警] ", dict(cap, retained_all_active=True))
+    return cap
 
 
-def store_event(event, path, *, namespace=None):
+def store_event(event, path=None, *, namespace=None):
     if path is None:
         with _MEMORY_LOCK:
             ledger = _MEMORY_LEDGERS.setdefault(namespace, {"events": [], "baselines": {}})
@@ -324,6 +373,112 @@ def store_event(event, path, *, namespace=None):
             write_ledger(path, ledger)
     if any(ch["status"] == "accepted" for ch in event["channels"].values()):
         _SNAPSHOT.set(dict(event=event, path=path, namespace=namespace))
+
+
+def _find_event(ledger, event_id):
+    return next((e for e in ledger["events"] if e["event_id"] == event_id), None)
+
+
+def claim_channel_attempt(ledger, *, event_id, channel, now_iso=None) -> str:
+    """Reserve one attempt under the caller's ledger lock before dispatch."""
+    event = _find_event(ledger, event_id)
+    if event is None:
+        raise KeyError(event_id)
+    state = event["channels"][channel]
+    attempts = int(state["compensation_attempts"])
+    if (state["compensation_state"] != "pending" or state["status"] not in {"rejected", "not_attempted"}
+            or attempts >= MAX_COMPENSATION_ATTEMPTS):
+        raise ValueError("Channel is not eligible for compensation")
+    attempt_id = uuid4().hex
+    stamp = now_iso or timestamp()
+    state.update(status="timeout_unknown", compensation_state="manual_review_blocked",
+                 compensation_attempts=attempts + 1, reason_code="compensation_in_progress",
+                 error_type=None, claim_attempt_id=attempt_id, claimed_at=stamp)
+    event["updated_at"] = stamp
+    rebalance_ledger(ledger, now_iso=stamp)
+    return attempt_id
+
+
+def commit_channel_attempt(ledger, *, event_id, channel, attempt_id, status, reason_code,
+                           error_type=None, now_iso=None) -> dict:
+    """Apply an outcome only to the same live claim in a freshly read ledger."""
+    event = _find_event(ledger, event_id)
+    state = event["channels"].get(channel) if event is not None else None
+    if (not state or state.get("compensation_state") != "manual_review_blocked"
+            or not attempt_id or state.get("claim_attempt_id") != attempt_id):
+        return dict(committed=False, summary_key="claim_conflicts", event=event)
+    if status == "accepted":
+        compensation, key = "compensated", "compensated"
+    elif status == "timeout_unknown":
+        compensation, key = "manual_review_blocked", "blocked"
+    elif state["compensation_attempts"] >= MAX_COMPENSATION_ATTEMPTS:
+        compensation, key = "exhausted", "exhausted"
+    else:
+        compensation, key = "pending", "still_pending"
+    state.update(status=status, compensation_state=compensation, reason_code=reason_code,
+                 error_type=error_type, last_attempt_id=attempt_id)
+    if compensation != "manual_review_blocked":
+        state.pop("claim_attempt_id", None)
+        state.pop("claimed_at", None)
+    event["updated_at"] = now_iso or timestamp()
+    return dict(committed=True, summary_key=key, compensation_state=compensation, event=event)
+
+
+def list_manual_review_claims(path) -> list[dict]:
+    if path is None or not Path(path).exists():
+        return []
+    event_fields = ("event_id", "event_seq", "subscription_id", "subscription_label", "route",
+                    "created_at", "updated_at", "quote_observed_at", "snapshot_persisted")
+    channel_fields = ("status", "compensation_state", "compensation_attempts", "reason_code",
+                      "error_type", "claim_attempt_id", "claimed_at")
+    claims = []
+    with file_lock(path):
+        for event in read_ledger(path)["events"]:
+            for channel, state in event["channels"].items():
+                if not is_manual_review_blocked(state):
+                    continue
+                row = {k: event.get(k) for k in event_fields}
+                row.update({k: state.get(k) for k in channel_fields})
+                row["channel"] = channel
+                claims.append({k: redact_text(v) if isinstance(v, str) else v for k, v in row.items()})
+    return claims
+
+
+def resolve_manual_review_claim(path, *, event_id, channel, resolution, operator_note=None,
+                                expected_attempt_id=None, now_iso=None) -> dict:
+    if channel not in CHANNELS or resolution not in ("confirm_delivered", "cancel", "requeue_pending"):
+        raise ValueError("Invalid channel or manual resolution")
+    if path is None or not Path(path).exists():
+        raise FileNotFoundError(path)
+    with file_lock(path):
+        ledger = read_ledger(path)
+        event = _find_event(ledger, event_id)
+        if event is None:
+            raise KeyError(event_id)
+        state = event["channels"][channel]
+        if not is_manual_review_blocked(state):
+            raise ValueError("Channel is not blocked for manual review")
+        previous_id = state.get("claim_attempt_id")
+        if expected_attempt_id is not None and previous_id != expected_attempt_id:
+            raise ValueError("Claim attempt_id mismatch")
+        stamp = now_iso or timestamp()
+        if resolution == "confirm_delivered":
+            state.update(status="accepted", compensation_state="compensated",
+                         reason_code="manual_review_confirmed_delivered", error_type=None)
+        elif resolution == "cancel":
+            state.update(compensation_state="cancelled", reason_code="manual_review_cancelled", terminated_at=stamp)
+        else:
+            state.update(status="rejected", compensation_state="pending", reason_code="manual_review_requeued",
+                         error_type=None, compensation_attempts=min(int(state.get("compensation_attempts", 0)),
+                                                                    MAX_COMPENSATION_ATTEMPTS - 1))
+        state.pop("claim_attempt_id", None)
+        state.pop("claimed_at", None)
+        state["manual_resolution"] = dict(resolution=resolution, resolved_at=stamp, previous_attempt_id=previous_id,
+                                          note=redact_text(operator_note) if operator_note else None)
+        event["updated_at"] = stamp
+        rebalance_ledger(ledger, now_iso=stamp)
+        write_ledger(path, ledger)
+        return deepcopy(state)
 
 
 @contextmanager
