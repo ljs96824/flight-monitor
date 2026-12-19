@@ -53,6 +53,10 @@ class _SubscriptionFileMissing(RuntimeError):
     """Abort a write RMW without creating a missing subscription file."""
 
 
+class _SubscriptionFileAbsent:
+    """Mark absence under the update_json lock, distinct from JSON null even after deepcopy."""
+
+
 def _subscription_array(payload) -> list[dict]:
     """只接受订阅数组；JSON null 与其他非数组内容一律按格式错误抛 ValueError。
 
@@ -224,7 +228,7 @@ class SubscriptionRepository:
 
         def mutate_payload(payload):
             nonlocal matched
-            if payload is None:
+            if isinstance(payload, _SubscriptionFileAbsent):
                 raise _SubscriptionFileMissing
             subscriptions = _subscription_array(payload)
             positions = _validated_id_index(subscriptions)
@@ -248,7 +252,7 @@ class SubscriptionRepository:
             return subscriptions
 
         try:
-            update_json(self.path, mutate_payload)
+            update_json(self.path, mutate_payload, missing=_SubscriptionFileAbsent())
         except _SubscriptionFileMissing:
             return None
         return saved if matched else None
@@ -261,7 +265,7 @@ class SubscriptionRepository:
 
         def mutate(payload):
             nonlocal deleted
-            if payload is None:
+            if isinstance(payload, _SubscriptionFileAbsent):
                 raise _SubscriptionFileMissing
             subscriptions = _subscription_array(payload)
             positions = _validated_id_index(subscriptions)
@@ -274,7 +278,7 @@ class SubscriptionRepository:
             return retained
 
         try:
-            update_json(self.path, mutate)
+            update_json(self.path, mutate, missing=_SubscriptionFileAbsent())
         except _SubscriptionFileMissing:
             return False
         return deleted

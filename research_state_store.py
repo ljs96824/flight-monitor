@@ -16,6 +16,10 @@ class ResearchStateConflict(RuntimeError):
     """The caller tried to persist a stale research-state snapshot."""
 
 
+class _ResearchStateFileAbsent:
+    """Distinguish a missing file from JSON null even after update_json deep-copies missing."""
+
+
 def _normalized_state(payload, *, path: Path) -> dict:
     if not isinstance(payload, dict):
         raise JsonStoreReadError(f"研究篮子状态根节点不是对象: {path}")
@@ -49,13 +53,13 @@ def initialize_research_state(path: str | Path, initial_state: dict) -> dict:
     target = Path(path)
 
     def initialize(current):
-        if current is not None:
+        if not isinstance(current, _ResearchStateFileAbsent):
             return _normalized_state(current, path=target)
         created = _normalized_state(initial_state, path=target)
         created["revision"] = 0
         return created
 
-    return update_json(target, initialize)
+    return update_json(target, initialize, missing=_ResearchStateFileAbsent())
 
 
 def update_research_state(
@@ -69,7 +73,7 @@ def update_research_state(
     expected = int(expected_revision)
 
     def compare_and_swap(current):
-        if current is None:
+        if isinstance(current, _ResearchStateFileAbsent):
             raise JsonStoreReadError(f"研究篮子状态不存在: {target}")
         normalized = _normalized_state(current, path=target)
         actual = int(normalized["revision"])
@@ -85,4 +89,4 @@ def update_research_state(
         updated["revision"] = actual + 1
         return updated
 
-    return update_json(target, compare_and_swap)
+    return update_json(target, compare_and_swap, missing=_ResearchStateFileAbsent())

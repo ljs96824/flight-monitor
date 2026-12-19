@@ -9,6 +9,7 @@ mutator(缺省 missing=None)，于是 null 被当成空数组，写回只含新�
 非数组内容同属格式错误，抛 ValueError("subscriptions.json 格式错误，应为订阅数组")、不写入；缺失与 null 在 update_json
 的同一把锁内区分(独立复核后补测)。网页新建走既有 ValueError 分支，返回 400 表单错误，不触发后台采集与握手记录。
 读取、编辑、暂停、删除与网页列表遇 null 的处理照旧(其归类不在本笔)。
+R86 (SUP-01)：update、mutate、delete 通过专用哨兵区分缺失与 null；遇 null 与读取、新建、同步统一抛 ValueError(FORMAT_ERROR) 且不写入，仅文件缺失时沿用 None/False。
 """
 
 from contextlib import contextmanager
@@ -141,8 +142,13 @@ class RepositoryCreateNullTest(unittest.TestCase):
         for name, call, expected in writes:
             with self.subTest(op=name):
                 self.path.write_bytes(b"null\n")
-                self.assertIs(call(), expected)
+                with self.assertRaises(ValueError) as caught:
+                    call()
+                self.assertEqual(str(caught.exception), FORMAT_ERROR)
                 self.assertEqual(self.path.read_bytes(), b"null\n")
+            self.path.unlink()
+            self.assertIs(call(), expected, name)
+            self.assertFalse(self.path.exists(), name)
 
 
 class WebCreateOverNullTest(unittest.TestCase):
