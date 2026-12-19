@@ -21,7 +21,7 @@ import storage
 ROOT = Path(__file__).resolve().parents[1]
 MESSAGE = "未找到直飞航班，以下为中转参考方案"
 PROTECTED = {
-    "main.py": (191159, "bf05208888abe812a4289d94db320b94a2d84fc3335f7c40c311f260b8c9e7de"),
+    "main.py": (191869, "956dd9dc2c3e122f0818ff57b46e564f20c97fbb1e06b3b7e86194ec9d3bcb88"),
     "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
     "web_form.py": (132908, "e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9"),
     "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
@@ -31,7 +31,7 @@ PROTECTED = {
     "price_estimator.py": (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f"),
     "companion_constraints.py": (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
-    "delivery_receipts.py": (15205, "ce097acc77f33a63e6128459d4c7e84987b1071e5a49dd28906caa10f836b33a"),
+    "delivery_receipts.py": (23466, "45a52d0971c37fda773aeca96812ebdb7a1a9e1e1fbc49afce92f1f74147925c"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),
     "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "config_loader.py": (8088, "198f15c61fc21a7a04c4b0974dbf0a2d42ff6ab6c26426d531e2e14311dc52a0"),

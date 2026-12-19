@@ -1715,86 +1715,105 @@ def _retry_receipt_channel(event, channel, current_sub):
         return status, observed.get("reason_code", status), observed.get("error_type")
 
 
+def _next_pending_channel(events, visited, summary):
+    for index, event in enumerate(events):
+        for channel in delivery_receipts.CHANNELS:
+            key = (event["event_id"], channel)
+            if key in visited:
+                continue
+            visited.add(key)
+            state = event["channels"][channel]
+            if delivery_receipts.is_manual_review_blocked(state):
+                summary["blocked"] += 1
+            elif state["compensation_state"] == "exhausted":
+                summary["exhausted"] += 1
+            elif state["compensation_state"] == "pending" and state["status"] in {"rejected", "not_attempted"}:
+                return index, channel
+    return None
+
+
+def _claim_next_compensation(path, subscriptions_path, visited, summary):
+    """Recheck one channel at a time, including siblings of a previously sent channel."""
+    while True:
+        with file_lock(path):
+            ledger = delivery_receipts.read_ledger(path)
+            events = ledger["events"]
+            active = sum(map(delivery_receipts.is_active_event, events))
+            summary.update(active_unresolved=active, capacity_overflow=active > delivery_receipts.MAX_STORED_EVENTS)
+            pending = _next_pending_channel(events, visited, summary)
+            if pending is None:
+                return None
+            index, channel = pending
+            event = events[index]
+            state = event["channels"][channel]
+            if state["compensation_attempts"] >= delivery_receipts.MAX_COMPENSATION_ATTEMPTS:
+                stamp = delivery_receipts.timestamp()
+                state["compensation_state"] = "exhausted"
+            else:
+                summary["checked"] += 1
+                # Read the atomic subscription file without taking a second file lock.
+                require_subscriptions_file(subscriptions_path)
+                subscriptions = read_json(subscriptions_path)
+                if not isinstance(subscriptions, list):
+                    raise ValueError("Invalid subscriptions for channel compensation")
+                current_sub = _receipt_subscription(event, subscriptions)
+                stamp = delivery_receipts.timestamp()
+                terminal = _compensation_termination(events, index, channel, current_sub, stamp)
+                if terminal is None:
+                    attempt_id = delivery_receipts.claim_channel_attempt(
+                        ledger, event_id=event["event_id"], channel=channel, now_iso=stamp,
+                    )
+                    delivery_receipts.write_ledger(path, ledger)
+                    return copy.deepcopy(event), channel, copy.deepcopy(current_sub), attempt_id
+                state.update(terminal, terminated_at=stamp)
+            event["updated_at"] = stamp
+            summary[state["compensation_state"]] += 1
+            delivery_receipts.rebalance_ledger(ledger, now_iso=stamp)
+            delivery_receipts.write_ledger(path, ledger)
+
+
+def _advance_compensation_baseline(path, ledger, event, summary):
+    guard = delivery_receipts.evaluate_baseline_guard(ledger, event, now_iso=delivery_receipts.timestamp())
+    if not guard["allowed"]:
+        event.update(baseline_guard=guard["audit"], updated_at=guard["audit"]["checked_at"])
+        summary["stale_baseline_skipped"] += 1
+        return
+    # Make acceptance durable before writing local baselines. Do not reuse an outer snapshot context.
+    delivery_receipts.write_ledger(path, ledger)
+    with delivery_receipts.retry_attempt():
+        if _persist_delivered_payload(copy.deepcopy(event["delivery_payload"]), event["route"]):
+            delivery_receipts.record_baseline_persisted(ledger, event, now_iso=delivery_receipts.timestamp())
+
+
 def compensate_pending_notifications(receipts_path=None, subscriptions_path=None):
     summary = dict(checked=0, compensated=0, still_pending=0, blocked=0, exhausted=0,
-                   cancelled=0, expired=0, superseded=0, stale_baseline_skipped=0)
+                   cancelled=0, expired=0, superseded=0, stale_baseline_skipped=0,
+                   claim_conflicts=0, active_unresolved=0, capacity_overflow=False)
     path = Path(DELIVERY_RECEIPTS_PATH if receipts_path is None else receipts_path).resolve()
     if path == (DATA_DIR / "delivery_receipts.json").resolve() and os.environ.get("NO_LIVE_API") == "1":
         return summary
     if not path.exists():
         return summary
     subscriptions_path = Path(SUBSCRIPTIONS_PATH if subscriptions_path is None else subscriptions_path)
-    with file_lock(path):
-        ledger = delivery_receipts.read_ledger(path)
-        subscriptions = None
-        for index, event in enumerate(ledger["events"]):
-            for channel in delivery_receipts.CHANNELS:
-                state = event["channels"][channel]
-                compensation = state["compensation_state"]
-                if state["status"] == "timeout_unknown" or compensation == "manual_review_blocked":
-                    summary["blocked"] += 1
-                    continue
-                if compensation == "exhausted":
-                    summary["exhausted"] += 1
-                    continue
-                if compensation != "pending" or state["status"] not in {"rejected", "not_attempted"}:
-                    continue
-                attempts = state["compensation_attempts"]
-                maximum = delivery_receipts.MAX_COMPENSATION_ATTEMPTS
-                if attempts >= maximum:
-                    state["compensation_state"] = "exhausted"
-                    event["updated_at"] = delivery_receipts.timestamp()
-                    summary["exhausted"] += 1
-                    delivery_receipts.write_ledger(path, ledger)
-                    continue
-                summary["checked"] += 1
-                if subscriptions is None:
-                    require_subscriptions_file(subscriptions_path)
-                    subscriptions = read_json(subscriptions_path)
-                    if not isinstance(subscriptions, list):
-                        raise ValueError("Invalid subscriptions for channel compensation")
-                current_sub = _receipt_subscription(event, subscriptions)
-                now_iso = delivery_receipts.timestamp()
-                terminal = _compensation_termination(ledger["events"], index, channel, current_sub, now_iso)
-                if terminal is not None:
-                    state.update(terminal, terminated_at=now_iso)
-                    event["updated_at"] = now_iso
-                    delivery_receipts.write_ledger(path, ledger)
-                    summary[terminal["compensation_state"]] += 1
-                    continue
-                # Persist a non-retryable claim before the external side effect.
-                state.update(status="timeout_unknown", compensation_state="manual_review_blocked",
-                             compensation_attempts=attempts + 1, reason_code="compensation_in_progress", error_type=None)
-                event["updated_at"] = now_iso
-                delivery_receipts.write_ledger(path, ledger)
-                status, reason, error = _retry_receipt_channel(event, channel, current_sub)
-                if status == "accepted":
-                    compensation, key = "compensated", "compensated"
-                elif status == "timeout_unknown":
-                    compensation, key = "manual_review_blocked", "blocked"
-                elif attempts + 1 >= maximum:
-                    compensation, key = "exhausted", "exhausted"
-                else:
-                    compensation, key = "pending", "still_pending"
-                state.update(status=status, compensation_state=compensation, reason_code=reason, error_type=error)
-                event["updated_at"] = delivery_receipts.timestamp()
-                delivery_receipts.write_ledger(path, ledger)
-                summary[key] += 1
-                if status == "accepted" and event["snapshot_persisted"] is False:
-                    guard = delivery_receipts.evaluate_baseline_guard(
-                        ledger, event, now_iso=delivery_receipts.timestamp()
-                    )
-                    if not guard["allowed"]:
-                        event.update(baseline_guard=guard["audit"], updated_at=guard["audit"]["checked_at"])
-                        delivery_receipts.write_ledger(path, ledger)
-                        summary["stale_baseline_skipped"] += 1
-                        continue
-                    with delivery_receipts.retry_attempt():
-                        if _persist_delivered_payload(copy.deepcopy(event["delivery_payload"]), event["route"]):
-                            delivery_receipts.record_baseline_persisted(
-                                ledger, event, now_iso=delivery_receipts.timestamp()
-                            )
-                            delivery_receipts.write_ledger(path, ledger)
+    visited: set[tuple[str, str]] = set()
+    while (claim := _claim_next_compensation(path, subscriptions_path, visited, summary)) is not None:
+        claimed_event, channel, claimed_sub, attempt_id = claim
+        status, reason, error = _retry_receipt_channel(claimed_event, channel, claimed_sub)
+        with file_lock(path):
+            ledger = delivery_receipts.read_ledger(path)
+            outcome = delivery_receipts.commit_channel_attempt(
+                ledger, event_id=claimed_event["event_id"], channel=channel, attempt_id=attempt_id,
+                status=status, reason_code=reason, error_type=error, now_iso=delivery_receipts.timestamp(),
+            )
+            summary[outcome["summary_key"]] += 1
+            if not outcome["committed"]:
+                continue
+            event = outcome["event"]
+            if status == "accepted" and event.get("snapshot_persisted") is False:
+                _advance_compensation_baseline(path, ledger, event, summary)
+            cap = delivery_receipts.rebalance_ledger(ledger, now_iso=delivery_receipts.timestamp())
+            summary.update(active_unresolved=cap["active_count"], capacity_overflow=cap["overflow"])
+            delivery_receipts.write_ledger(path, ledger)
     safe_log_json("[渠道补偿] ", summary)
     return summary
 
