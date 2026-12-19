@@ -93,6 +93,7 @@ from request_cache import (
     print_request_cache_stats,
     start_request_cache_round,
 )
+import plan_tracker
 from plan_tracker import feedback_acknowledgement
 from provenance import build_route_provenance_context_from_info
 from retention import log_retention_dry_run
@@ -1565,6 +1566,10 @@ def _receipt_path_for_delivery():
     return None
 
 
+def _snapshot_namespace():
+    return f"{Path(storage.DB_PATH).resolve()}|{Path(plan_tracker.DEFAULT_DATA_DIR).resolve()}"
+
+
 def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, aborted=None, error_channel=None) -> None:
     """分渠道记录投递结果：None=本轮未尝试该渠道，False=已尝试但未被受理，True=已被受理。
 
@@ -1604,7 +1609,7 @@ def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, abo
             aborted=aborted, error_channel=error_channel,
         )
         if event is not None:
-            delivery_receipts.store_event(event, _receipt_path_for_delivery())
+            delivery_receipts.store_event(event, _receipt_path_for_delivery(), namespace=_snapshot_namespace())
     except Exception as exc:
         safe_log(f"[渠道回执] 记录失败 原因={type(exc).__name__}")
 
@@ -1612,17 +1617,22 @@ def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, abo
 def _persist_delivered_payload(payload: dict, route: str) -> bool:
     """渠道受理后保存推送快照；存档失败只记录，不改变已发送结论。"""
     try:
-        persist_notification_payload(payload)
+        namespace = _snapshot_namespace()
+        with delivery_receipts.snapshot_transaction():
+            if not delivery_receipts.precheck_snapshot_baseline(namespace=namespace):
+                safe_log("[渠道回执] 跳过过期代次或存储目标不符的比较基线")
+                return False
+            persist_notification_payload(payload)
+            try:
+                delivery_receipts.mark_snapshot(True, namespace=namespace)
+            except Exception as exc:
+                safe_log(f"[渠道回执] 更新存档标记失败 原因={type(exc).__name__}")
     except Exception as exc:
         print(f"[推送存档失败] {type(exc).__name__}: {exc}")
         print(traceback.format_exc())
         logging.warning(f"{route} 推送已发送但存档失败: {exc}", exc_info=True)
         delivery_receipts.mark_snapshot(False)
         return False
-    try:
-        delivery_receipts.mark_snapshot(True)
-    except Exception as exc:
-        safe_log(f"[渠道回执] 更新存档标记失败 原因={type(exc).__name__}")
     return True
 
 
@@ -1707,7 +1717,7 @@ def _retry_receipt_channel(event, channel, current_sub):
 
 def compensate_pending_notifications(receipts_path=None, subscriptions_path=None):
     summary = dict(checked=0, compensated=0, still_pending=0, blocked=0, exhausted=0,
-                   cancelled=0, expired=0, superseded=0)
+                   cancelled=0, expired=0, superseded=0, stale_baseline_skipped=0)
     path = Path(DELIVERY_RECEIPTS_PATH if receipts_path is None else receipts_path).resolve()
     if path == (DATA_DIR / "delivery_receipts.json").resolve() and os.environ.get("NO_LIVE_API") == "1":
         return summary
@@ -1771,9 +1781,19 @@ def compensate_pending_notifications(receipts_path=None, subscriptions_path=None
                 delivery_receipts.write_ledger(path, ledger)
                 summary[key] += 1
                 if status == "accepted" and event["snapshot_persisted"] is False:
+                    guard = delivery_receipts.evaluate_baseline_guard(
+                        ledger, event, now_iso=delivery_receipts.timestamp()
+                    )
+                    if not guard["allowed"]:
+                        event.update(baseline_guard=guard["audit"], updated_at=guard["audit"]["checked_at"])
+                        delivery_receipts.write_ledger(path, ledger)
+                        summary["stale_baseline_skipped"] += 1
+                        continue
                     with delivery_receipts.retry_attempt():
                         if _persist_delivered_payload(copy.deepcopy(event["delivery_payload"]), event["route"]):
-                            event.update(snapshot_persisted=True, updated_at=delivery_receipts.timestamp())
+                            delivery_receipts.record_baseline_persisted(
+                                ledger, event, now_iso=delivery_receipts.timestamp()
+                            )
                             delivery_receipts.write_ledger(path, ledger)
     safe_log_json("[渠道补偿] ", summary)
     return summary
