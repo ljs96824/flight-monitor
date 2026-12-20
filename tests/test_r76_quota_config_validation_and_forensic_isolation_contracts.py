@@ -23,11 +23,11 @@ from test_runtime_backup import _empty_permission_metadata, _runtime_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {
-    "main.py": (192949, "380a0bf7516b0a240ac82cec2f19714a9afda456634fe20fc396ef87951171e0"),
+    "main.py": (196217, "341389ebe037cc5e6fb431e00068412dc530722989419d0c6c94fa22174f069c"),
     "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
     "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
-    "delivery_receipts.py": (23466, "45a52d0971c37fda773aeca96812ebdb7a1a9e1e1fbc49afce92f1f74147925c"),
+    "delivery_receipts.py": (27157, "aeb80b0ed6de7f4d998e1989ea92e1ad41971178ee483f638730617d634f719e"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),
     "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),

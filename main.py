@@ -7,6 +7,7 @@ import math
 import os
 import re
 import traceback
+from collections.abc import Mapping
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -1647,7 +1648,7 @@ def _receipt_subscription(event, subscriptions):
 
 
 def _compensation_termination(events, index, channel, current_sub, now_iso):
-    """Return only terminal audit fields; never claim a transport on a failed check."""
+    """Return terminal audit fields, or the original privacy level if eligible."""
     if current_sub is None or str(current_sub.get("status", "active")).strip().lower() == "deleted":
         return dict(compensation_state="cancelled", reason_code="cancelled_subscription_deleted")
     if (str(current_sub.get("status", "active")).strip().lower() != "active"
@@ -1655,13 +1656,18 @@ def _compensation_termination(events, index, channel, current_sub, now_iso):
         return dict(compensation_state="cancelled", reason_code="cancelled_subscription_paused")
 
     raw_goals = current_sub.get("notification_goals")
-    goals = normalize_notification_goals(raw_goals)
+    event = events[index]
+    if raw_goals is not None and not isinstance(raw_goals, Mapping):
+        return delivery_receipts.compensation_privacy_termination(event, raw_goals)
+    goals = normalize_notification_goals({
+        key: value for key, value in (raw_goals or {}).items()
+        if key not in ("privacy_level", "notification_privacy_level")
+    })
     method = goals["method"]
     if method not in (channel, "both"):
         return dict(compensation_state="cancelled", reason_code="cancelled_channel_disabled",
                     observed_method=method)
 
-    event = events[index]
     state = event["channels"][channel]
     recorded = state.get("recipient_fingerprint")
     if channel == "email":
@@ -1680,30 +1686,83 @@ def _compensation_termination(events, index, channel, current_sub, now_iso):
                     superseded_by_event_id=newer["event_id"])
     if delivery_receipts.event_expired(event, now_iso):
         return dict(compensation_state="expired", reason_code="expired_ttl")
-    return None
+    return delivery_receipts.compensation_privacy_termination(event, raw_goals)
 
 
-def _retry_receipt_channel(event, channel, current_sub):
-    """Return a transport outcome without printing exceptions or credentials."""
+def _revalidate_compensation_claim(path, subscriptions_path, claim, summary):
+    """Check ownership and policy under one short lock; never render or send inside it."""
+    claimed, channel, _, attempt_id, previous = claim
+    with file_lock(path):
+        ledger = delivery_receipts.read_ledger(path)
+        events = ledger["events"]
+        index = next((i for i, e in enumerate(events) if e["event_id"] == claimed["event_id"]), None)
+        state = events[index]["channels"].get(channel) if index is not None else None
+        if (not state or not attempt_id or state.get("claim_attempt_id") != attempt_id
+                or state.get("compensation_state") != "manual_review_blocked"
+                or state.get("reason_code") != "compensation_in_progress"):
+            summary["claim_conflicts"] += 1
+            return None
+
+        event = events[index]
+        stamp = delivery_receipts.timestamp()
+        try:
+            require_subscriptions_file(subscriptions_path)
+            subscriptions = read_json(subscriptions_path)
+            if not isinstance(subscriptions, list):
+                raise ValueError("Invalid subscriptions for channel compensation")
+            current = _receipt_subscription(event, subscriptions)
+        except Exception:
+            decision = dict(compensation_state="cancelled", reason_code="cancelled_recheck_unavailable")
+        else:
+            decision = _compensation_termination(events, index, channel, current, stamp)
+            if isinstance(decision, str):
+                if (event["delivery_payload"] == claimed["delivery_payload"]
+                        and event.get("privacy_level") == claimed.get("privacy_level")):
+                    return decision
+                decision = dict(compensation_state="cancelled", reason_code="cancelled_privacy_invalid",
+                                privacy_error="snapshot_changed", event_privacy_level=None,
+                                current_privacy_level=None)
+
+        outcome = delivery_receipts.abort_unstarted_claim(
+            ledger, event_id=event["event_id"], channel=channel, attempt_id=attempt_id,
+            previous=previous, terminal=decision, now_iso=stamp,
+        )
+        if outcome["committed"]:
+            delivery_receipts.write_ledger(path, ledger)
+        summary[outcome["summary_key"]] += 1
+        return None
+
+
+def _retry_receipt_channel(path, subscriptions_path, claim, summary):
+    """None means revalidation already handled a cancellation or lost claim."""
+    event, channel, current_sub, _, _ = claim
+    level = _revalidate_compensation_claim(path, subscriptions_path, claim, summary)
+    if level is None:
+        return None
     payload = copy.deepcopy(event["delivery_payload"])
+    payload["notification_privacy_level"] = level
     with delivery_receipts.retry_attempt() as outcomes:
-        dispatch_started = False
         try:
             if channel == "email":
-                email = normalize_notification_goals(current_sub.get("notification_goals"))["email"]
+                email = str((current_sub.get("notification_goals") or {}).get("email") or "").strip()
                 if not email:
                     return "rejected", "missing_recipient", None
                 subject, html, *images = render_email(payload)
-                dispatch_started = True
-                accepted = send_email(email, subject, html, images[0] if images else {})
             else:
                 content = render_pushplus_sections(payload)
-                dispatch_started = True
+        except Exception as exc:
+            return "not_attempted", "content_prepare_error", type(exc).__name__
+
+        if _revalidate_compensation_claim(path, subscriptions_path, claim, summary) is None:
+            return None
+        # Dispatch starts here. An unknown outcome must retain the reserved attempt.
+        try:
+            if channel == "email":
+                accepted = send_email(email, subject, html, images[0] if images else {})
+            else:
                 accepted = send(content, title=event["pushplus_title"])
         except Exception as exc:
             error_type = type(exc).__name__
-            if not dispatch_started:
-                return "not_attempted", "content_prepare_error", error_type
             observed = outcomes.get(channel)
             if observed is not None:
                 return observed["status"], observed["reason_code"], observed["error_type"]
@@ -1758,14 +1817,15 @@ def _claim_next_compensation(path, subscriptions_path, visited, summary):
                     raise ValueError("Invalid subscriptions for channel compensation")
                 current_sub = _receipt_subscription(event, subscriptions)
                 stamp = delivery_receipts.timestamp()
-                terminal = _compensation_termination(events, index, channel, current_sub, stamp)
-                if terminal is None:
+                decision = _compensation_termination(events, index, channel, current_sub, stamp)
+                if isinstance(decision, str):
+                    previous = copy.deepcopy(state)
                     attempt_id = delivery_receipts.claim_channel_attempt(
                         ledger, event_id=event["event_id"], channel=channel, now_iso=stamp,
                     )
                     delivery_receipts.write_ledger(path, ledger)
-                    return copy.deepcopy(event), channel, copy.deepcopy(current_sub), attempt_id
-                state.update(terminal, terminated_at=stamp)
+                    return copy.deepcopy(event), channel, copy.deepcopy(current_sub), attempt_id, previous
+                state.update(decision, terminated_at=stamp)
             event["updated_at"] = stamp
             summary[state["compensation_state"]] += 1
             delivery_receipts.rebalance_ledger(ledger, now_iso=stamp)
@@ -1797,8 +1857,11 @@ def compensate_pending_notifications(receipts_path=None, subscriptions_path=None
     subscriptions_path = Path(SUBSCRIPTIONS_PATH if subscriptions_path is None else subscriptions_path)
     visited: set[tuple[str, str]] = set()
     while (claim := _claim_next_compensation(path, subscriptions_path, visited, summary)) is not None:
-        claimed_event, channel, claimed_sub, attempt_id = claim
-        status, reason, error = _retry_receipt_channel(claimed_event, channel, claimed_sub)
+        claimed_event, channel, _, attempt_id, _ = claim
+        result = _retry_receipt_channel(path, subscriptions_path, claim, summary)
+        if result is None:
+            continue
+        status, reason, error = result
         with file_lock(path):
             ledger = delivery_receipts.read_ledger(path)
             outcome = delivery_receipts.commit_channel_attempt(
