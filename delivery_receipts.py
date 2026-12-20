@@ -29,6 +29,8 @@ MAX_STORED_EVENTS = 200
 MAX_STORED_BASELINES = 500
 MAX_COMPENSATION_ATTEMPTS = 3
 DEFAULT_EVENT_TTL_SECONDS = 12 * 3600
+_PRIVACY_LEVELS = ("full", "redacted", "minimal")
+_PRIVACY_KEYS = ("privacy_level", "notification_privacy_level")
 CHANNELS = ("email", "pushplus")
 ACTIVE_COMPENSATION_STATES = frozenset({"pending", "manual_review_blocked"})
 SETTLED_COMPENSATION_STATES = frozenset({
@@ -148,6 +150,61 @@ def retry_attempt():
         _SNAPSHOT.reset(snapshot_token)
 
 
+def _strict_privacy_level(goals):
+    """Return None for invalid evidence, never a permissive fallback."""
+    if goals is None:
+        return "full"
+    if not isinstance(goals, Mapping):
+        return None
+    levels = set()
+    for key in _PRIVACY_KEYS:
+        raw = goals.get(key)
+        if raw is None or raw == "":
+            continue
+        if not isinstance(raw, str):
+            return None
+        # A truthy whitespace-only primary key masks the alias in the renderer.
+        level = raw.strip().lower() or "full"
+        if level not in _PRIVACY_LEVELS:
+            return None
+        levels.add(level)
+    if len(levels) > 1:
+        return None
+    return next(iter(levels), "full")
+
+
+def _receipt_privacy_level(event):
+    """Use what the payload would render, including for v1 events without a stamp."""
+    payload = event.get("delivery_payload")
+    if "privacy_error" in event or not isinstance(payload, Mapping):
+        return None
+    level = _strict_privacy_level(payload)
+    route = payload.get("route_info")
+    for scope in (event, payload.get("notification_goals"),
+                  route.get("notification_goals") if isinstance(route, Mapping) else None):
+        if scope is None:
+            continue
+        if not isinstance(scope, Mapping):
+            return None
+        if any(key in scope for key in _PRIVACY_KEYS) and _strict_privacy_level(scope) != level:
+            return None
+    return level
+
+
+def compensation_privacy_termination(event, goals):
+    """Return the original rendering level or a terminal patch with no raw input."""
+    original = _receipt_privacy_level(event)
+    current = _strict_privacy_level(goals)
+    if original is None or current is None:
+        return dict(compensation_state="cancelled", reason_code="cancelled_privacy_invalid",
+                    privacy_error="event_invalid" if original is None else "current_invalid",
+                    event_privacy_level=original, current_privacy_level=current)
+    if _PRIVACY_LEVELS.index(current) > _PRIVACY_LEVELS.index(original):
+        return dict(compensation_state="cancelled", reason_code="cancelled_privacy_tightened",
+                    event_privacy_level=original, current_privacy_level=current)
+    return original
+
+
 def new_event(frame, *, subscription_id, subscription_label, route, method, recipient_email,
               pushplus_title, email_sent, pushplus_sent, aborted, error_channel, notification_goals=None):
     selected = {"email": {"email"}, "both": set(CHANNELS), "page_only": set()}.get(method, {"pushplus"})
@@ -179,7 +236,7 @@ def new_event(frame, *, subscription_id, subscription_label, route, method, reci
             error_type=attempted.get("error_type") or (aborted if channel == error_channel else None),
         )
     now = timestamp()
-    return dict(
+    event = dict(
         event_id=uuid4().hex, created_at=frame.get("created_at", now), updated_at=now,
         subscription_id=subscription_id,
         **{key: frame[key] for key in ("origination_seq", "origination_boot") if key in frame},
@@ -188,6 +245,12 @@ def new_event(frame, *, subscription_id, subscription_label, route, method, reci
         pushplus_title=pushplus_title, snapshot_persisted=False,
         delivery_payload=frame["delivery_payload"], channels=channels,
     )
+    level = _receipt_privacy_level(event)
+    if level is None or (notification_goals is not None and _strict_privacy_level(notification_goals) != level):
+        event["privacy_error"] = "invalid_at_creation"
+    else:
+        event["privacy_level"] = level
+    return event
 
 
 def read_ledger(path):
@@ -397,6 +460,27 @@ def claim_channel_attempt(ledger, *, event_id, channel, now_iso=None) -> str:
     event["updated_at"] = stamp
     rebalance_ledger(ledger, now_iso=stamp)
     return attempt_id
+
+
+def abort_unstarted_claim(ledger, *, event_id, channel, attempt_id, previous, terminal, now_iso):
+    """Undo only our unsent reservation in the freshly locked ledger."""
+    event = _find_event(ledger, event_id)
+    state = event["channels"].get(channel) if event is not None else None
+    if (not state or not attempt_id or state.get("claim_attempt_id") != attempt_id
+            or state.get("compensation_state") != "manual_review_blocked"
+            or state.get("reason_code") != "compensation_in_progress"):
+        return dict(committed=False, summary_key="claim_conflicts")
+    for key in ("status", "compensation_attempts", "error_type"):
+        if key in previous:
+            state[key] = previous[key]
+        else:
+            state.pop(key, None)
+    state.pop("claim_attempt_id", None)
+    state.pop("claimed_at", None)
+    state.update(terminal, terminated_at=now_iso)
+    event["updated_at"] = now_iso
+    rebalance_ledger(ledger, now_iso=now_iso)
+    return dict(committed=True, summary_key=state["compensation_state"])
 
 
 def commit_channel_attempt(ledger, *, event_id, channel, attempt_id, status, reason_code,
