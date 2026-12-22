@@ -8,6 +8,7 @@ import json
 import time
 import html
 import math
+from collections.abc import Mapping
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -83,7 +84,7 @@ from analyzer import (
 from mixed_cabin import MIXED_CABIN_DISCLOSURE
 from notification_config import (
     DEFAULT_NOTIFICATION_PRIVACY_LEVEL,
-    resolve_notification_privacy_level,
+    resolve_notification_privacy_level as _resolve_goals_privacy_level,
 )
 from price_estimator import (
     build_display_prices,
@@ -7808,6 +7809,20 @@ def _build_covered_empty_notification_payload(analysis, outbound, inbound, route
     }
 
 
+def resolve_notification_privacy_level(payload):
+    """Prefer an explicit delivery level over nested subscription defaults."""
+    if isinstance(payload, Mapping):
+        route = payload.get("route_info")
+        route_goals = route.get("notification_goals") if isinstance(route, Mapping) else None
+        for scope in (payload, payload.get("notification_goals"), route_goals):
+            if isinstance(scope, Mapping) and any(
+                str(scope.get(key) or "").strip()
+                for key in ("privacy_level", "notification_privacy_level")
+            ):
+                return _resolve_goals_privacy_level(scope)
+    return DEFAULT_NOTIFICATION_PRIVACY_LEVEL
+
+
 def _empty_notification_lines(payload):
     lines = [html.escape(str(payload.get("empty_leg_summary") or ""))]
     if resolve_notification_privacy_level(payload) == DEFAULT_NOTIFICATION_PRIVACY_LEVEL:
@@ -7827,7 +7842,7 @@ def _render_covered_empty_detail_html(payload, subject):
             resolve_notification_privacy_level(payload) == DEFAULT_NOTIFICATION_PRIVACY_LEVEL):
         cards.append(_email_card("弹性日期", _email_price_calendar_body(payload)))
     link = valid_detail_url(payload.get("detail_url"))
-    if link:
+    if link and resolve_notification_privacy_level(payload) != "minimal":
         cards.append(detail_link_html(link))
     return f"<h2>{html.escape(subject)}</h2>" + "".join(cards)
 
@@ -7840,12 +7855,14 @@ def _render_covered_empty_pushplus_sections(payload):
     title = _email_subject(payload)
     link, url = _pushplus_detail_section(payload)
     lines = _empty_notification_lines(payload)
-    return PushRender(title, (
+    sections = (
         _push_section("header", 0, html.escape(title), mandatory=True),
         _push_section("current_judgment", 0, lines[0], mandatory=True),
         _push_section("coverage", 1, lines[1:]),
-        link,
-    ), url)
+    )
+    if link.html:
+        sections += (link,)
+    return PushRender(title, sections, url)
 
 
 def build_notification_payload(
@@ -10439,6 +10456,8 @@ def _pushplus_title(payload: dict, fallback: str = "价格提醒") -> str:
 
 
 def _pushplus_detail_section(payload: dict) -> tuple[PushSection, str | None]:
+    if resolve_notification_privacy_level(payload) == "minimal":
+        return _push_section("detail_link", 0, "", mandatory=True), None
     detail_url = valid_detail_url(payload.get("detail_url"))
     return (
         _push_section(

@@ -12,6 +12,11 @@ from pathlib import Path
 
 from atomic_json_store import read_json, update_json
 from local_file_lock import file_lock
+from notification_config import (
+    DEFAULT_NOTIFICATION_PRIVACY_LEVEL,
+    VALID_NOTIFICATION_PRIVACY_LEVELS,
+    resolve_notification_privacy_level,
+)
 from subscription_identity import (
     ensure_subscription_id,
     mask_subscription_id,
@@ -103,15 +108,45 @@ def _validated_id_index(subscriptions: list[dict]) -> dict[str, int]:
     return positions
 
 
-def _merge_subscription_patch(current: dict, patch: dict) -> dict:
-    """Merge a field patch into the record read inside the JSON file lock."""
-
+def _merge_fields(current: dict, patch: dict) -> dict:
     merged = deepcopy(current)
     for key, value in patch.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _merge_subscription_patch(merged[key], value)
+            merged[key] = _merge_fields(merged[key], value)
         else:
             merged[key] = deepcopy(value)
+    return merged
+
+
+def _merge_subscription_patch(current: dict, patch: dict) -> dict:
+    """Merge a field patch into the record read inside the JSON file lock."""
+    merged = _merge_fields(current, patch)
+    current_goals = current.get("notification_goals")
+    value = patch.get("notification_goals")
+    if not isinstance(current_goals, dict) or not isinstance(value, dict):
+        return merged
+
+    goals = merged["notification_goals"]
+    if "privacy_level" in value or "notification_privacy_level" in value:
+        raw = value["privacy_level"] if "privacy_level" in value else value["notification_privacy_level"]
+        level = raw.strip().lower() if isinstance(raw, str) else raw
+        if level is None or level == "" or level == DEFAULT_NOTIFICATION_PRIVACY_LEVEL:
+            goals.pop("privacy_level", None)
+        elif isinstance(level, str) and level in VALID_NOTIFICATION_PRIVACY_LEVELS:
+            goals["privacy_level"] = level
+        else:
+            old_level = resolve_notification_privacy_level(current_goals)
+            if old_level == DEFAULT_NOTIFICATION_PRIVACY_LEVEL:
+                return merged
+            goals["privacy_level"] = old_level
+        goals.pop("notification_privacy_level", None)
+    elif (
+        {"hard_constraints", "soft_preferences", "notification_goals"} <= patch.keys()
+        or {"primary", "secondary", "method", "email", "frequency"} <= value.keys()
+    ):
+        # Complete forms omit the default level; a partial patch does not reset it.
+        goals.pop("privacy_level", None)
+        goals.pop("notification_privacy_level", None)
     return merged
 
 
@@ -152,7 +187,21 @@ class SubscriptionRepository:
         with file_lock(self.path):
             subscriptions, positions = self._load_validated_locked()
             index = positions.get(target)
-            return deepcopy(subscriptions[index]) if index is not None else None
+            if index is None:
+                return None
+            record = deepcopy(subscriptions[index])
+
+        # Project legacy settings for the edit form without migrating the file on read.
+        goals = record.get("notification_goals")
+        if isinstance(goals, dict) and "notification_privacy_level" in goals:
+            level = str(goals.get("privacy_level") or "").strip().lower()
+            if level not in VALID_NOTIFICATION_PRIVACY_LEVELS:
+                resolved = resolve_notification_privacy_level(
+                    {"notification_privacy_level": goals["notification_privacy_level"]}
+                )
+                if resolved in {"redacted", "minimal"}:
+                    goals["privacy_level"] = resolved
+        return record
 
     def resolve_legacy_index(self, owner_id: str, index: int) -> dict | None:
         """M0 only: resolve a full-table position without mutating storage."""
