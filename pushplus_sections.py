@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 PUSHPLUS_MAX_CHARS = 30000
 PUSHPLUS_COMPACT_CHARS = 25000
 COMPACT_NOTICE = "完整方案已精简,请点击网页详情查看全部内容"
+COMPACT_NO_DETAIL_NOTICE = "完整内容已按长度限制精简"
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,40 @@ def render_push_render(render: PushRender) -> str:
     )
 
 
-def _compact_notice_section() -> PushSection:
-    return PushSection("compact_notice", 0, COMPACT_NOTICE, True)
+def _has_detail(render: PushRender) -> bool:
+    detail = next((s for s in render.sections if s.section_id == "detail_link"), None)
+    return bool((detail is not None and detail.html) or valid_detail_url(render.detail_url))
+
+
+def _minimal_without_detail(title: str, by_id: dict[str, PushSection]) -> PushRender:
+    sections = []
+    for key in ("header", "privacy"):
+        if key in by_id and len(by_id[key].html) <= 500:
+            sections.append(PushSection(key, 0, by_id[key].html, True))
+
+    for key, fallback in (
+        ("current_judgment", "当前判断:完整内容已按长度限制精简"),
+        ("current_price", "当前价:完整内容已按长度限制精简"),
+        ("purchase_condition", "购买条件:以支付页最终价格、库存和票规为准"),
+        ("primary_plan", "首选方案概要:完整内容已按长度限制精简"),
+        ("data_freshness", "数据时点:完整内容已按长度限制精简"),
+    ):
+        if key in by_id:
+            text = by_id[key].html
+            sections.append(PushSection(key, 0, text if len(text) <= 500 else fallback, True))
+
+    disclaimer = by_id.get("disclaimer")
+    text = disclaimer.html if disclaimer else ""
+    if not text or len(text) > 500:
+        text = "提示:最终价、库存、行李和票规以各平台支付页为准"
+    sections.append(PushSection("disclaimer", 0, text, True))
+    return PushRender(title, tuple(sections), None)
 
 
 def _minimal_push_render(render: PushRender) -> PushRender:
     by_id = {section.section_id: section for section in render.sections}
+    if not _has_detail(render):
+        return _minimal_without_detail(render.title, by_id)
     sections = []
 
     if "current_judgment" in by_id:
@@ -143,7 +172,9 @@ def prepare_push_render(
             "full",
         )
 
-    kept = list(render.sections)
+    has_detail = _has_detail(render)
+    notice = PushSection("compact_notice", 0, COMPACT_NOTICE if has_detail else COMPACT_NO_DETAIL_NOTICE, True)
+    kept = [s for s in render.sections if has_detail or s.section_id != "detail_link"]
     removed_any = False
     for priority in (3, 2, 1):
         next_kept = [
@@ -157,7 +188,7 @@ def prepare_push_render(
         kept = next_kept
         candidate = PushRender(
             render.title,
-            tuple([*kept, _compact_notice_section()]),
+            tuple([*kept, notice]),
             render.detail_url,
         )
         content = render_push_render(candidate)
@@ -171,7 +202,7 @@ def prepare_push_render(
     if removed_any:
         candidate = PushRender(
             render.title,
-            tuple([*kept, _compact_notice_section()]),
+            tuple([*kept, notice]),
             render.detail_url,
         )
         content = render_push_render(candidate)

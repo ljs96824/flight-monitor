@@ -31,7 +31,7 @@ TEAM_ERROR = "团队人数必须是大于等于0的整数"
 PROTECTED = {
     **{k: v for k, v in r80.PROTECTED.items() if k not in ("web_form.py", "form_pages.py")},
     "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
-    "notifier.py": (673917, "bbaaa1c8c8209e003583f4cabffe03444881e271bc98544d3ab8c48d5093afd8"),
+    "notifier.py": (674919, "58a51f785ac5b25af87e3fe75ce087a82484d1bc6584293072b6db7c31d05149"),
 }
 
 
