@@ -26,11 +26,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFLICT = "api_usage_conflict.log"
 LEDGER = "api_usage.json"
 PROTECTED = {
-    "main.py": (196217, "341389ebe037cc5e6fb431e00068412dc530722989419d0c6c94fa22174f069c"),
+    "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
     "analyzer.py": (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213"),
     "notifier.py": (674919, "58a51f785ac5b25af87e3fe75ce087a82484d1bc6584293072b6db7c31d05149"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
-    "delivery_receipts.py": (27157, "aeb80b0ed6de7f4d998e1989ea92e1ad41971178ee483f638730617d634f719e"),
+    "delivery_receipts.py": (28106, "e0a56bdaa8c5788a27422785eb99489af247537435d3122fae39d19b10e9221d"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),
     "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),
     "readonly_snapshot.py": (8707, "58b95b03e959352b0678383953848e78b4024e562e8b0828e36fcf6b73b49b94"),

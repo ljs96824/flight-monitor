@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 from threading import RLock
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 from atomic_json_store import (
@@ -116,13 +117,33 @@ def newer_event(events, index):
     return events[newest] if newest != index else None
 
 
-def begin_attempt(raw_payload, delivery_payload):
+def strip_detail_token_from_payload(payload):
+    """Keep the stable detail target, never its send-time access token."""
+    if payload is None:
+        return None
+    if not isinstance(payload, Mapping):
+        return deepcopy(payload)
+    clean = deepcopy(dict(payload))
+    url = clean.get("detail_url")
+    if isinstance(url, str) and url:
+        parts = urlsplit(url)
+        pairs = parse_qsl(parts.query, keep_blank_values=True)
+        kept = [(key, value) for key, value in pairs if key != "token"]
+        if len(kept) != len(pairs):
+            query = urlencode(kept, doseq=True, quote_via=quote)
+            clean["detail_url"] = urlunsplit(parts._replace(query=query))
+    return clean
+
+
+def begin_attempt(raw_payload, delivery_payload=None):
+    raw = strip_detail_token_from_payload(raw_payload)
+    delivery = deepcopy(raw) if delivery_payload is None else strip_detail_token_from_payload(delivery_payload)
     created_at = timestamp()
     origination_seq = next(_ORIGINATION_COUNTER)
     _SNAPSHOT.set(None)
     _ATTEMPT.set(dict(
         created_at=created_at, origination_seq=origination_seq, origination_boot=_PROCESS_BOOT_ID,
-        raw_payload=deepcopy(raw_payload), delivery_payload=deepcopy(delivery_payload), attempts={},
+        raw_payload=raw, delivery_payload=delivery, attempts={},
     ))
 
 
@@ -243,7 +264,7 @@ def new_event(frame, *, subscription_id, subscription_label, route, method, reci
         subscription_label=subscription_label, route=route, method=method,
         quote_observed_at=_quote_observed_at(frame),
         pushplus_title=pushplus_title, snapshot_persisted=False,
-        delivery_payload=frame["delivery_payload"], channels=channels,
+        delivery_payload=strip_detail_token_from_payload(frame["delivery_payload"]), channels=channels,
     )
     level = _receipt_privacy_level(event)
     if level is None or (notification_goals is not None and _strict_privacy_level(notification_goals) != level):
