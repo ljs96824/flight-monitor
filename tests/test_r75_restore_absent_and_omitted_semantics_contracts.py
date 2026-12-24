@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {
     **r74.PROTECTED,
     "tests/test_r74_legacy_archive_production_restore_contracts.py": (
-        19600, "790bf4879125aadaa4e9ec671c1b7697e9df7b0dae748920042c2ee7b8c991eb",
+        19600, "041c32a3e4e409783c8a7b55f30833d0ad81b0ef04503f015d21890555a96db5",
     ),
 }
 UUID = "01e40bc7-59ea-47fc-8332-d265cbf67c3c"

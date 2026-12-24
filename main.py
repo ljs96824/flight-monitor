@@ -1543,9 +1543,9 @@ def _subscription_identifier(sub: dict, route: str) -> str:
 
 def delivery_payload_with_detail_token(payload: dict, **kwargs) -> dict:
     delivery_receipts.take_attempt()
-    enriched = _raw_delivery_payload_with_detail_token(payload, **kwargs)
-    delivery_receipts.begin_attempt(payload, enriched)
-    return enriched
+    factual = delivery_receipts.strip_detail_token_from_payload(payload)
+    delivery_receipts.begin_attempt(factual, factual)
+    return _raw_delivery_payload_with_detail_token(factual, **kwargs)
 
 
 def page_only_delivered(receipt: dict) -> bool:
@@ -1739,8 +1739,10 @@ def _retry_receipt_channel(path, subscriptions_path, claim, summary):
     level = _revalidate_compensation_claim(path, subscriptions_path, claim, summary)
     if level is None:
         return None
-    payload = copy.deepcopy(event["delivery_payload"])
+    payload = delivery_receipts.strip_detail_token_from_payload(event["delivery_payload"])
     payload["notification_privacy_level"] = level
+    if level != "minimal":
+        payload = _raw_delivery_payload_with_detail_token(payload)
     with delivery_receipts.retry_attempt() as outcomes:
         try:
             if channel == "email":
@@ -1841,7 +1843,8 @@ def _advance_compensation_baseline(path, ledger, event, summary):
     # Make acceptance durable before writing local baselines. Do not reuse an outer snapshot context.
     delivery_receipts.write_ledger(path, ledger)
     with delivery_receipts.retry_attempt():
-        if _persist_delivered_payload(copy.deepcopy(event["delivery_payload"]), event["route"]):
+        payload = delivery_receipts.strip_detail_token_from_payload(event["delivery_payload"])
+        if _persist_delivered_payload(payload, event["route"]):
             delivery_receipts.record_baseline_persisted(ledger, event, now_iso=delivery_receipts.timestamp())
 
 

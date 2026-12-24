@@ -45,8 +45,8 @@ TOKEN = "sec_r89"
 KEY = "privacy_level"
 ALIAS = "notification_privacy_level"
 GOALS = "notification_goals"
-PROTECTED = {'main.py': (196217, '341389ebe037cc5e6fb431e00068412dc530722989419d0c6c94fa22174f069c'),
- 'delivery_receipts.py': (27157, 'aeb80b0ed6de7f4d998e1989ea92e1ad41971178ee483f638730617d634f719e'),
+PROTECTED = {'main.py': (196457, 'ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26'),
+ 'delivery_receipts.py': (28106, 'e0a56bdaa8c5788a27422785eb99489af247537435d3122fae39d19b10e9221d'),
  'web_form.py': (132908, 'e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9'),
  'notification_config.py': (1941, 'df145e6ce9191d5a71beb5595a965d2f7e53db0822bef609a9778dc5d06dc452'),
  'form_structure.py': (54341, 'dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe'),
@@ -428,7 +428,7 @@ class PrivacyContracts(unittest.TestCase):
         old = delivery_receipts.read_ledger(self.ledger)["events"][-1]
         self.assertEqual(old["privacy_level"], "minimal")
         self.assertEqual(old["channels"]["pushplus"]["compensation_state"], "pending")
-        self.assertIn("token=" + TOKEN, old["delivery_payload"]["detail_url"])
+        self.assertEqual(old["delivery_payload"]["detail_url"], URL)
         full = self.edit(client, "full")
         channel.reset_mock()
         channel.return_value = True
