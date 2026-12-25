@@ -395,7 +395,7 @@ class IndependentGuards(unittest.TestCase):
             'config_loader.py': (8088, '198f15c61fc21a7a04c4b0974dbf0a2d42ff6ab6c26426d531e2e14311dc52a0'),
             'runtime_backup.py': (47264, '9f59777ef37c2b3192d845bac1f9c3dccd35f91dc24505ce80e07801e27322cb'),
             'runtime_restore.py': (37529, 'd966fc00cc9be36a3aa6afae99f94a8b1602485de7ab7a8b0dbbe903aa2f22e1'),
-            'analyzer.py': (582281, 'b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213'),
+            'analyzer.py': (583835, 'c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988'),
             'notifier.py': (674919, '58a51f785ac5b25af87e3fe75ce087a82484d1bc6584293072b6db7c31d05149'),
             'web_form.py': (132908, 'e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9'),
             'form_pages.py': (77998, 'f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02'),

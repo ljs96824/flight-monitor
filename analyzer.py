@@ -10712,15 +10712,20 @@ def analyze_all_flights(
     if local_low_price:
         price_insights = None  # No external threshold fallback for this strategy.
 
-    def early_low_price_fields() -> dict:
+    def early_result_fields() -> dict:
         # R34：早退分支也要带明确低价状态；error 语义不变。
         state, reason = resolve_low_price_alert_state(
             early_strategy, None, None, price_insights, low_price_trip_type, early_merged
         )
-        return {"low_price_alert_state": state, "low_price_alert_reason": reason}
+        return {
+            "low_price_alert_state": state,
+            "low_price_alert_reason": reason,
+            "roundtrip_candidate_flights": [],
+            "same_day_base_flights": [],
+        }
 
     if not flights:
-        return {"error": "no_flights", **early_low_price_fields()}
+        return {"error": "no_flights", **early_result_fields()}
 
     priced_flights = [
         copy.deepcopy(flight)
@@ -10732,8 +10737,7 @@ def analyze_all_flights(
             "error": "no_valid_prices",
             "total_options": 0,
             "all_flights": [],
-            "roundtrip_candidate_flights": [],
-            **early_low_price_fields(),
+            **early_result_fields(),
             "price_range": [],
             "current_min_price": None,
             "market_context": {},
@@ -10794,7 +10798,7 @@ def analyze_all_flights(
                 "error": "no_flights",
                 "excluded_flights": _excluded_flight_summary(departure_excluded),
                 "reference_flights": detail_reference_flights,
-                **early_low_price_fields(),
+                **early_result_fields(),
             }
     if not usable_flights:
         return {
@@ -10804,8 +10808,7 @@ def analyze_all_flights(
             "total_options": 0,
             "total_reference_options": len(detail_reference_flights),
             "all_flights": [],
-            "roundtrip_candidate_flights": [],
-            **early_low_price_fields(),
+            **early_result_fields(),
             "reference_flights": detail_reference_flights,
             "price_range": [],
             "current_min_price": None,
@@ -10859,7 +10862,7 @@ def analyze_all_flights(
                     f.get("pending_refund_change_confirmation") for f in detail_reference_flights) and not any(
                     f.get("pending_baggage_confirmation") for f in detail_reference_flights)
                     else "暂无满足当前要求的可执行方案"),
-                **early_low_price_fields(),
+                **early_result_fields(),
             }
     roundtrip_purchase_context = bool(
         merged_preferences.get("round_trip")
@@ -10897,7 +10900,6 @@ def analyze_all_flights(
     else:
         direct_policy_excluded = []
 
-    same_day_base_flights = list(usable_flights)
     usable_flights, preference_excluded, preference_summary = _apply_user_preferences(
         usable_flights, merged_preferences
     )
@@ -10921,13 +10923,13 @@ def analyze_all_flights(
     if not usable_flights or (refund_required and isinstance(mixed_cabin_allocation, dict)
                               and not local_low_price and not mixed_business_flights):
         return {
-            "error": "no_flights", "all_flights": [], "roundtrip_candidate_flights": [], "recommendations": [],
+            "error": "no_flights", "all_flights": [], "recommendations": [],
             "recommended_plans": [], "economy_recommendations": [],
             "excluded_flights": _excluded_flight_summary(excluded_flights),
             "reference_flights": detail_reference_flights,
             "preference_summary": preference_summary,
             "user_preferences": merged_preferences,
-            **early_low_price_fields(),
+            **early_result_fields(),
             **({"no_primary_reason": _NO_CONFIRMED_BAGGAGE} if is_checked_baggage_required(merged_preferences) and any(f.get("pending_baggage_confirmation") for f in detail_reference_flights)
                else {"no_primary_reason": _NO_CONFIRMED_REFUND_CHANGE} if refund_required and any(
                    f.get("pending_refund_change_confirmation") for f in detail_reference_flights)
@@ -10957,8 +10959,7 @@ def analyze_all_flights(
             "error": "no_valid_prices",
             "total_options": len(usable_flights),
             "all_flights": usable_flights,
-            "roundtrip_candidate_flights": usable_flights,
-            **early_low_price_fields(),
+            **early_result_fields(),
             "price_range": [],
             "current_min_price": None,
             "market_context": {},
@@ -11261,6 +11262,8 @@ def analyze_all_flights(
         key=lambda f: (0 if _stops_count(f, 0) == 0 else 1, _to_float(f.get("price")) or 999999),
         default=None,
     )
+    # 旧键只镜像完成过滤和富化后的全池，不能重新引入原始报价。
+    same_day_base_flights = list(usable_flights)
     return {
         "total_options": len(usable_flights),
         "total_options_before_preferences": original_options,
@@ -11439,39 +11442,44 @@ def _roundtrip_leg_pool(flights, business_flights, *, preferences, passengers, r
     return eligible[:_ROUNDTRIP_LEG_SAFETY_CAP], display
 
 
+def _flight_fare_rule_identity(flight: dict) -> str:
+    """保留显式的否定证据，嵌套票规按键排序，避免依赖字典插入顺序。"""
+    fields = (
+        "offer_id", "fare_brand", "fare_basis", "fare_rules", "checked_baggage_fee_spec",
+        "baggage_services", "checked_baggage_allowed", "has_baggage_info",
+        "applicable_to_current_quote", "refund_change_offer_matched", "refundable", "changeable",
+    )
+    payload = {k: flight[k] for k in fields if flight.get(k) not in (None, "", [], {})}
+    extra = flight.get("extra")
+    if isinstance(extra, dict) and extra.get("checked_baggage_allowed") is not None:
+        payload["extra.checked_baggage_allowed"] = extra["checked_baggage_allowed"]
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+
+
 def _all_roundtrip_flights_for_same_day(analysis: dict) -> list[dict]:
-    """Return the full hard-valid candidate list before recommendation ranking."""
+    """An explicit empty pool is a filtering result, not a request for fallback."""
+    if "roundtrip_candidate_flights" in analysis:
+        pool = analysis["roundtrip_candidate_flights"]
+        if not isinstance(pool, list):
+            raise TypeError("roundtrip_candidate_flights 必须是列表；缺键时才回退旧候选池")
+        if not pool:
+            return []
+    else:
+        legacy_keys = (
+            "same_day_base_flights", "raw_valid_flights", "raw_valid_outbound",
+            "all_flights", "qualified_flights", "economy_recommendations",
+        )
+        pool = (flight for key in legacy_keys for flight in analysis.get(key) or [])
+
     candidates = []
     seen = set()
-
-    def add(flight: dict) -> None:
-        if not isinstance(flight, dict) or not flight:
-            return
-        if (_to_float(flight.get("price")) or 0) <= 0:
-            return
-        key = (
-            flight.get("flight_combo") or flight.get("flight_no") or flight.get("flight_number"),
-            flight.get("departure_date"),
-            flight.get("departure_time") or flight.get("dep_time"),
-            flight.get("arrival_date"),
-            flight.get("arrival_time") or flight.get("arr_time"),
-            flight.get("price"),
-        )
-        if key in seen:
-            return
-        seen.add(key)
-        candidates.append(flight)
-
-    for source_key in (
-        "same_day_base_flights",
-        "raw_valid_flights",
-        "raw_valid_outbound",
-        "all_flights",
-        "qualified_flights",
-        "economy_recommendations",
-    ):
-        for flight in analysis.get(source_key) or []:
-            add(flight)
+    for flight in pool:
+        if not isinstance(flight, dict) or flight.get("reference_only") or not _has_valid_positive_price(flight):
+            continue
+        key = _roundtrip_flight_identity(flight, include_price=True)
+        if key not in seen:
+            seen.add(key)
+            candidates.append(flight)
     candidates, _ = _apply_lcc_policy(
         candidates,
         analysis.get("user_preferences") or {},
@@ -11886,17 +11894,27 @@ def _roundtrip_excluded_flight_from_item(item: dict) -> dict:
     return dict(item or {})
 
 
-def _roundtrip_flight_identity(flight: dict) -> tuple:
+def _roundtrip_flight_identity(flight: dict, *, include_price: bool = True) -> tuple:
+    """保留逐笔报价；组合排好序后，同一具名产品只保留首条。"""
+    raw = flight.get("flight_combo") or flight.get("flight_no") or flight.get("flight_number") or ""
+    number = normalize_combo(raw) or str(raw).strip()
     segments = flight.get("segments") or []
-    first = segments[0] if segments else {}
-    last = segments[-1] if segments else {}
-    return (
-        str(flight.get("flight_combo") or ""),
-        _to_float(flight.get("price")),
-        str(first.get("dep_airport") or ""),
-        str(last.get("arr_airport") or ""),
-        str(first.get("dep_time") or ""),
+    first = segments[0] if segments and isinstance(segments[0], dict) else {}
+    last = segments[-1] if segments and isinstance(segments[-1], dict) else {}
+    key = (
+        number,
+        _flight_airport(flight, "departure_airport", "dep_airport", "origin"),
+        _flight_airport(flight, "arrival_airport", "arr_airport", "destination"),
+        str(flight.get("departure_date") or ""),
+        str(flight.get("departure_time") or flight.get("dep_time") or first.get("dep_time") or ""),
+        str(flight.get("arrival_date") or ""),
+        str(flight.get("arrival_time") or flight.get("arr_time") or last.get("arr_time") or ""),
+        str(flight.get("cabin_class") or "economy").strip().lower(),
+        _flight_fare_rule_identity(flight),
     )
+    if include_price or not number:
+        return key + (_to_float(flight.get("price")),)
+    return key
 
 
 def _roundtrip_candidate_flights(analysis: dict, direction: str) -> list[dict]:
@@ -11957,8 +11975,8 @@ def _roundtrip_combo_dedupe_key(combo: dict) -> tuple:
     outbound = combo.get("outbound") or {}
     return_flight = combo.get("return") or {}
     return (
-        outbound.get("flight_combo") or _roundtrip_flight_identity(outbound),
-        return_flight.get("flight_combo") or _roundtrip_flight_identity(return_flight),
+        _roundtrip_flight_identity(outbound, include_price=False),
+        _roundtrip_flight_identity(return_flight, include_price=False),
     )
 
 

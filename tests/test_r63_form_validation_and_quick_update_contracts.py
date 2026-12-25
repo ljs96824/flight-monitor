@@ -502,7 +502,7 @@ class TestTrack4Guards(unittest.TestCase):
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")
         files["price_estimator.py"] = (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f")
         files["project_time.py"] = (474, "075b6a553e6208c657c2281b8ba36ee8b22402c4489f11e6c70253413bca25d5")
-        files["analyzer.py"] = (582281, "b3c920c3115ff5c347d511cffff9f225fc2bcaec3c4d0d5d0a5a7964e6957213")
+        files["analyzer.py"] = (583835, "c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988")
         files["companion_constraints.py"] = (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b")
         self.assertEqual(len(files), 32)
         for path, expected in files.items():

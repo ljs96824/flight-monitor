@@ -28,7 +28,7 @@ OPS = "ops_alert_state.json"
 PROTECTED = {
     **r71.PROTECTED,
     "tests/test_r71_runtime_artifact_classification_and_restore_contracts.py": (
-        19145, "ca04ceaf49e518911b5edc86185596ae2e1f16498dda6ef36ca52cc38f223b21",
+        19145, "eda8b8f4596f2a0f7c5f8415ad9a533f92f7e32b6edbc83b39c54c9d21b820e9",
     ),
 }
 ARCHIVE_ROOTS = {
