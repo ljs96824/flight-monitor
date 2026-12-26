@@ -99,7 +99,7 @@ from project_time import SHANGHAI_TZ
 from source_profiles import normalize_route_type, retired_listing_sources
 from subscription_identity import mask_subscription_id, subscription_id
 from provenance import (
-    attach_payload_provenance,
+    attach_payload_provenance as _attach_payload_provenance,
     format_dual_source_agreement,
     format_micro_provenance,
     history_observation_window,
@@ -132,6 +132,15 @@ _RENDER_LOG_CHANNEL: ContextVar[str] = ContextVar(
     "notification_render_log_channel",
     default="渲染",
 )
+_ACTIVE_PAYLOAD_SUBSCRIPTION: ContextVar[dict | None] = ContextVar("active_payload_subscription", default=None)
+_PENDING_BUDGET_COMPARE_SCOPE: ContextVar[dict | None] = ContextVar("pending_budget_compare_scope", default=None)
+
+
+def attach_payload_provenance(payload: dict, *, context=None, computed_at=None) -> dict:
+    # Both ordinary and return-only payloads finish here.
+    _ACTIVE_PAYLOAD_SUBSCRIPTION.set(None)
+    _PENDING_BUDGET_COMPARE_SCOPE.set(None)
+    return _attach_payload_provenance(payload, context=context, computed_at=computed_at)
 
 
 def _render_log_prefix(label: str) -> str:
@@ -552,6 +561,8 @@ def _to_float(value):
 def _preference_value(route_info: dict | None, analysis_result: dict | None, key: str, default=None):
     route_info = route_info or {}
     analysis_result = analysis_result or {}
+    subscription = _ACTIVE_PAYLOAD_SUBSCRIPTION.get() or {}
+    trip = analysis_result.get("round_trip_analysis")
     for container in (
         route_info,
         route_info.get("hard_constraints") or {},
@@ -563,9 +574,21 @@ def _preference_value(route_info: dict | None, analysis_result: dict | None, key
         analysis_result.get("soft_preferences") or {},
         analysis_result.get("constraints") or {},
         analysis_result.get("preferences") or {},
+        route_info.get("user_preferences"),
+        analysis_result.get("user_preferences"),
+        trip.get("user_preferences") if isinstance(trip, dict) else None,
+        subscription.get("constraints"),
+        subscription.get("hard_constraints"),
+        subscription.get("soft_preferences"),
+        subscription.get("preferences"),
+        subscription.get("basic"),
+        subscription,
     ):
         if isinstance(container, dict) and key in container and container.get(key) is not None:
             return container.get(key)
+    if key == "passengers" and subscription:
+        count, breakdown = get_total_passengers(subscription)
+        return breakdown or {"adult": count}
     return default
 
 
@@ -691,15 +714,15 @@ def _single_leg_comparison(flight, route_info=None, analysis_result=None):
 
 
 def _human_recommendation_text(flight: dict | None, route_info: dict | None = None, analysis_result: dict | None = None) -> str:
-    price, _ = _single_leg_comparison(flight, route_info, analysis_result)
-    target = _positive_action_amount(_preference_value(route_info, analysis_result, "target_price"))
+    price, target = _single_leg_comparison(flight, route_info, analysis_result)
     max_p = _positive_action_amount(_preference_value(route_info, analysis_result, "max_budget"))
     max_p = max_p or _positive_action_amount(_preference_value(route_info, analysis_result, "budget"))
     if (((flight or {}).get("price_advice") or {}).get("level") == "above_target"
             or (max_p is None and price and target and price > target * 1.05)):
         return ABOVE_TARGET_EXECUTION_COPY
     if price and target and price <= target * 1.05:
-        return f"支付页≤{_price_text(price * 1.05)}且票规可接受时，可购买前验证"
+        unit_price = _positive_action_amount((flight or {}).get("price")) or price
+        return f"支付页≤{_price_text(unit_price * 1.05)}且票规可接受时，可购买前验证"
     return "点击购买页确认最终价格和票规后再判断"
 
 
@@ -1965,25 +1988,24 @@ def _execution_target_price(
     route_info = route_info or {}
     analysis_result = analysis_result or {}
     price = _to_float(flight.get("price"))
-    candidates = [
-        flight.get("target_price"),
-        analysis_result.get("target_price_effective"),
-        analysis_result.get("target_price"),
-        _preference_value(route_info, analysis_result, "target_price"),
-        _preference_value(route_info, analysis_result, "budget"),
-        _preference_value(route_info, analysis_result, "max_budget"),
-    ]
-    for candidate in candidates:
+    prefs = {key: _preference_value(route_info, analysis_result, key) for key in
+             ("cabin_arrangement", "max_budget_scope", "target_price_scope", "budget_scope")}
+    max_scope, target_scope = resolve_effective_budget_scopes(prefs)
+    candidates = (
+        (flight.get("target_price"), target_scope),
+        (analysis_result.get("target_price_effective"), target_scope),
+        (analysis_result.get("target_price"), target_scope),
+        (_preference_value(route_info, analysis_result, "target_price"), target_scope),
+        (_preference_value(route_info, analysis_result, "budget"), max_scope),
+        (_preference_value(route_info, analysis_result, "max_budget"), max_scope),
+    )
+    for candidate, scope in candidates:
         value = _to_float(candidate)
         if value and value > 0:
-            scope = _preference_value(route_info, analysis_result, "target_price_scope") or _preference_value(route_info, analysis_result, "max_budget_scope")
-            if _preference_value(route_info, analysis_result, "cabin_arrangement") in {"business_all", "mixed"}:
-                scope = "all"
             is_roundtrip = bool(_preference_value(route_info, analysis_result, "round_trip") or _preference_value(route_info, analysis_result, "same_day_round_trip"))
-            if scope in {"all", "all_passengers", "total"} or is_roundtrip:
+            if scope == "all" or is_roundtrip:
                 return budget_to_pp(value, _preference_value(route_info, analysis_result, "passengers"),
-                                    scope=("all_passengers_" if scope in {"all", "all_passengers", "total"} else "per_person_")
-                                          + ("roundtrip" if is_roundtrip else "oneway"),
+                                    scope=_payload_budget_visible_scope(scope, is_roundtrip),
                                     route_type=_preference_value(route_info, analysis_result, "route_type"), round_trip=is_roundtrip)
             return value
     return price * 1.05 if price and price > 0 else None
@@ -2175,7 +2197,26 @@ def _combo_grade(combo: dict) -> str:
     return max(grades, key=lambda grade: order.get(grade, 9))
 
 
+def _normalized_combo_route_info(route_info: dict | None, analysis_result: dict | None = None) -> dict:
+    info = route_info or {}
+    target = _positive_action_amount(_preference_value(info, analysis_result, "target_price"))
+    if target is None:
+        return info
+    prefs = {key: _preference_value(info, analysis_result, key) for key in
+             ("cabin_arrangement", "max_budget_scope", "target_price_scope", "budget_scope",
+              "passengers", "route_type")}
+    max_scope, target_scope = resolve_effective_budget_scopes(prefs)
+    if max_scope == target_scope:
+        return info
+    converted, _ = _budget_value_in_scope(
+        target, prefs["passengers"], prefs["route_type"], _payload_budget_visible_scope(target_scope, True),
+        True, compare_scope=_payload_budget_visible_scope(max_scope, True),
+    )
+    return dict(info, target_price=converted, target_price_scope=max_scope, max_budget_scope=max_scope)
+
+
 def _combo_price_status(total_price, route_info: dict) -> str:
+    route_info = _normalized_combo_route_info(route_info)
     total = _to_float(total_price)
     target = _to_float(route_info.get("target_price"))
     max_budget = _to_float(route_info.get("max_budget") or route_info.get("budget"))
@@ -3351,6 +3392,7 @@ def _combo_human_recommendation(combo: dict, route_info: dict) -> str:
         return str(explicit_advice["conclusion"])
     if combo.get("buy_condition"):
         return str(combo["buy_condition"])
+    route_info = _normalized_combo_route_info(route_info)
     total = _to_float(combo.get("total_price"))
     target = _positive_action_amount(route_info.get("target_price"))
     max_budget = (_positive_action_amount(route_info.get("max_budget"))
@@ -5077,7 +5119,7 @@ def _payload_combo_plan(combo: dict, route_info: dict, index: int, variant: str)
         "meeting_arrival_margin_min": combo.get("meeting_arrival_margin_min"),
         "return_departure_margin_min": combo.get("return_departure_margin_min"),
         "schedule_note": combo.get("schedule_note") or "",
-        "tags": _round_trip_combo_tags(combo, route_info, None),
+        "tags": _round_trip_combo_tags(combo, _normalized_combo_route_info(route_info), None),
         "risk": _combo_grade(combo),
         "buy_condition": _combo_human_recommendation(combo, route_info),
         "links": {
@@ -6329,10 +6371,21 @@ def _payload_budget_input_values(subscription, route_info, analysis_result, fall
 
     target_input = first_value(("target_price", "ideal_price"), fallback_target)
     max_input = first_value(("max_budget", "budget", "max_price"), fallback_max)
+    _ACTIVE_PAYLOAD_SUBSCRIPTION.set(None)
+    _PENDING_BUDGET_COMPARE_SCOPE.set({"stage": "await_max"})
     return target_input, max_input
 
 
-def _budget_value_in_scope(value, passengers, route_type, visible_scope, is_roundtrip):
+def _budget_value_in_scope(value, passengers, route_type, visible_scope, is_roundtrip, *,
+                           compare_scope: str | None = None):
+    # The payload builder always reads the cap first, then the target, even for missing values.
+    pending = _PENDING_BUDGET_COMPARE_SCOPE.get()
+    if pending and pending["stage"] == "await_max":
+        _PENDING_BUDGET_COMPARE_SCOPE.set({"stage": "await_target", "compare_scope": visible_scope})
+    elif pending and pending["stage"] == "await_target":
+        _PENDING_BUDGET_COMPARE_SCOPE.set(None)
+        if compare_scope is None:
+            compare_scope = pending["compare_scope"]
     number = _to_float(value)
     if number is None:
         return None, None
@@ -6343,6 +6396,9 @@ def _budget_value_in_scope(value, passengers, route_type, visible_scope, is_roun
         route_type=route_type,
         round_trip=is_roundtrip,
     )
+    if compare_scope and compare_scope != visible_scope:
+        number = price_in_scope(per_person_oneway, passengers, scope=compare_scope,
+                                route_type=route_type, round_trip=is_roundtrip)
     return _round_payload_price(number), per_person_oneway
 
 
@@ -7529,6 +7585,7 @@ class _VerifiedTravelProfile(dict):
 
 
 def _payload_travel_profile(analysis_result: dict, subscription: dict) -> tuple[dict, dict]:
+    _ACTIVE_PAYLOAD_SUBSCRIPTION.set(subscription if isinstance(subscription, dict) else None)
     round_trip = (analysis_result or {}).get("round_trip_analysis") or {}
     subscription = subscription or {}
     soft = dict(subscription.get("soft_preferences") or {})
@@ -9786,7 +9843,7 @@ def _email_no_primary_candidate_reference_body(payload: dict) -> str:
         or candidate_summary.get("price_scope")
         or candidate_summary.get("scope")
     )
-    target_scope = payload.get("target_compare_scope") or payload.get("budget_compare_scope") or fallback_scope
+    target_scope = payload.get("budget_compare_scope") or payload.get("target_compare_scope") or fallback_scope
     budget_scope = payload.get("budget_compare_scope") or target_scope
     ideal_price = _to_float(payload.get("ideal_price"))
     max_price = _to_float(payload.get("max_price"))
