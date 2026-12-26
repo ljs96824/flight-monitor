@@ -73,9 +73,9 @@ PROTECTED = {
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "research_cohort.py": (26878, "0becbaf2d12d9775d379240fc5f7782dd6356b01e165a45349da4a8190ecd801"),
     "basket_collect.py": (40997, "9cf7a3b99e75cae4d6dc7438ef59fb4fe2592b51c2ec1b32d73cd9d56539a231"),
-    "web_form.py": (132908, "e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9"),
-    "form_structure.py": (54341, "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe"),
-    "tests/test_r63_form_validation_and_quick_update_contracts.py": (37582, "db04c44fc2fe4cee95fe111c22dc4c068111ef4babcfb21fc17a0869bf81cbff"),
+    "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
+    "form_structure.py": (56268, "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59"),
+    "tests/test_r63_form_validation_and_quick_update_contracts.py": (37582, "9e64a352085cc4444c06d1628c842b55cbfed73c7e03f42b335faf114db88df8"),
 }
 DAY = date(2026, 8, 26)
 SH = timezone(timedelta(hours=8))

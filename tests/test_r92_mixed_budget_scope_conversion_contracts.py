@@ -43,7 +43,7 @@ PROTECTED = {'analyzer.py': (583835, 'c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0
  'email_notifier.py': (12567, '9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89'),
  'form_concepts.py': (37206, 'cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6'),
  'form_pages.py': (77998, 'f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02'),
- 'form_structure.py': (54341, 'dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe'),
+ 'form_structure.py': (56268, '3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59'),
  'main.py': (196457, 'ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26'),
  'mixed_cabin.py': (12079, 'cca0d2a74398d924cc95774b9556aa4f7276b1aef020ecd3b846f16bb5260ce2'),
  'notification_config.py': (1941, 'df145e6ce9191d5a71beb5595a965d2f7e53db0822bef609a9778dc5d06dc452'),
@@ -55,13 +55,13 @@ PROTECTED = {'analyzer.py': (583835, 'c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0
  'runtime_restore.py': (37529, 'd966fc00cc9be36a3aa6afae99f94a8b1602485de7ab7a8b0dbbe903aa2f22e1'),
  'storage.py': (47792, '551a7a08964f49dc93e60eb25a6c9b78519b1244805d4408ae47b9a88673f4c3'),
  'subscription_preflight.py': (5492, 'e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6'),
- 'subscription_repository.py': (12753, '0744f3ac551fc5505b0592e60c9fafb11b5faa79a53495b94983008c86e8abd6'),
+ 'subscription_repository.py': (13893, '504c3aebb6298614323abb1eaddad6e9ebc1cb5735834dbf219227950f4a818d'),
  'test_same_day_business_mode.py': (77107, '066ae51ff5c0c7500d5a8a992558bb037fa03e0b337e9ddbaa81c5349e8a2dcd'),
  'tests/fixtures/form_normalization_baseline_v1.json': (180179,
                                                         '88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9'),
  'tests/fixtures/frozen_email/economy_payload.json': (168149,
                                                       '85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b'),
- 'web_form.py': (132908, 'e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9')}
+ 'web_form.py': (133576, 'ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff')}
 ENDINGS = {'analyzer.py': 7,
  'delivery_receipts.py': 1,
  'detail_access.py': 1,
@@ -124,7 +124,7 @@ SCOPES = {'analyzer.py': {'_assert_dated_datetime': '2894d2ad899d49e7734fd9e94c0
                  'render_detail_html': 'cefe927d905e3f0cbe32c7f032dc2f81aa988e84a241eac70587175d86a539f6',
                  'render_email': '1dda41baa9b20b21fd14b3e703cafcd3b4e1cdbeb0150d617d7024f8ab217955',
                  'render_pushplus_sections': '75f4f4f448dc777f9e763dc8da6f638fd3da24d7cbe64db15791e4ec97b314a6'},
- 'web_form.py': {'build_subscription': 'd9138bc2be4914a303a116b0fe0321eca8443b2a46147ba2335a5622c2305432'}}
+ 'web_form.py': {'build_subscription': '2ba7ea206f41d53c0d0d8686be8fcd3c9b81783b5a07bdcb01536af2bcf0e5be'}}
 INSPECT = {'match_time_preference': '2e21c6f1cb34a5300b194c59b167b52753e321f2d7e696685c153f64c98af93f',
  'parse_flight_time': '9a55d7e7d427adf2469b269546262ebc3d3264ec7f7cae4b7df537f1a4177297'}
 

@@ -1789,12 +1789,18 @@ def build_subscription(form) -> dict:
         else None
     )
     price_tolerance = parse_price_tolerance(form)
-    max_budget = None
-    if budget_strategy == "explicit" and max_budget_mode == "fixed":
-        max_budget = infer_max_budget(parse_int(form.get("max_budget"), 0), target_price)
+    fixed_budget = budget_strategy == "explicit" and max_budget_mode == "fixed"
+    explicit_max_budget = parse_int(form.get("max_budget"), 0) if fixed_budget else 0
+    max_budget = infer_max_budget(explicit_max_budget, target_price) if fixed_budget else None
+    max_budget_auto_derived = explicit_max_budget == 0 and max_budget is not None
     # 旧版快速表单的 budget_scope=total 是隐式默认值，不能当作用户明确选择。
-    max_budget_scope = normalize_price_scope(form.get("max_budget_scope") or "per_person")
-    target_price_scope = normalize_price_scope(form.get("target_price_scope") or max_budget_scope)
+    raw_max_budget_scope = normalize_price_scope(form.get("max_budget_scope") or "per_person")
+    if max_budget_auto_derived:
+        target_price_scope = normalize_price_scope(form.get("target_price_scope") or "per_person")
+        max_budget_scope = target_price_scope
+    else:
+        max_budget_scope = raw_max_budget_scope
+        target_price_scope = normalize_price_scope(form.get("target_price_scope") or max_budget_scope)
     budget_scope = max_budget_scope
     day_trip_period = form.get("day_trip_period", "morning").strip() or "morning"
     if day_trip_period not in {"morning", "afternoon", "full_day"}:
@@ -2534,6 +2540,9 @@ def build_subscription(form) -> dict:
         "status": "active",
         "created_at": datetime.now().isoformat(),
     }
+    if max_budget_auto_derived:
+        for key in ("constraints", "hard_constraints", "soft_preferences"):
+            subscription[key]["max_budget_source"] = "auto_derived_from_target"
     if buffer_hours > 0:
         subscription["constraints"]["buffer_hours"] = buffer_hours
         subscription["hard_constraints"]["buffer_hours"] = buffer_hours
@@ -2979,6 +2988,7 @@ def defaults_preview():
             max_budget=comparison_budget,
             passengers=passengers,
             route_type=route_type,
+            round_trip=bool(subscription_with_defaults.get("round_trip")),
         )
         return jsonify(
             {

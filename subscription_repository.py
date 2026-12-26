@@ -121,6 +121,26 @@ def _merge_fields(current: dict, patch: dict) -> dict:
 def _merge_subscription_patch(current: dict, patch: dict) -> dict:
     """Merge a field patch into the record read inside the JSON file lock."""
     merged = _merge_fields(current, patch)
+    _BUDGET_CONTAINERS = ("constraints", "hard_constraints", "soft_preferences")
+    _BUDGET_PROVENANCE_KEYS = frozenset({
+        "max_budget", "max_price", "budget", "max_budget_scope", "budget_scope",
+        "target_price", "ideal_price", "target_price_scope", "budget_strategy", "price_strategy",
+    })
+    layers = [patch] + [patch[key] for key in _BUDGET_CONTAINERS if isinstance(patch.get(key), dict)]
+    source_key = "max_budget_source"
+    complete_form = {"hard_constraints", "soft_preferences", "notification_goals"} <= patch.keys()
+    # An omitted source resets the cap only on a full save or a budget edit.
+    if complete_form or any(source_key in layer or not _BUDGET_PROVENANCE_KEYS.isdisjoint(layer) for layer in layers):
+        explicit_source = next((layer[source_key] for layer in layers if source_key in layer), None)
+        merged.pop(source_key, None)
+        for key in _BUDGET_CONTAINERS:
+            container = merged.get(key)
+            if isinstance(container, dict):
+                if explicit_source == "auto_derived_from_target":
+                    container[source_key] = explicit_source
+                else:
+                    container.pop(source_key, None)
+
     current_goals = current.get("notification_goals")
     value = patch.get("notification_goals")
     if not isinstance(current_goals, dict) or not isinstance(value, dict):
@@ -141,7 +161,7 @@ def _merge_subscription_patch(current: dict, patch: dict) -> dict:
             goals["privacy_level"] = old_level
         goals.pop("notification_privacy_level", None)
     elif (
-        {"hard_constraints", "soft_preferences", "notification_goals"} <= patch.keys()
+        complete_form
         or {"primary", "secondary", "method", "email", "frequency"} <= value.keys()
     ):
         # Complete forms omit the default level; a partial patch does not reset it.

@@ -25,7 +25,7 @@ PROTECTED = {
     "analyzer.py": "c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988",
     "main.py": "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26",
     "form_concepts.py": "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6",
-    "form_structure.py": "dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe",
+    "form_structure.py": "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59",
     "tests/fixtures/form_normalization_baseline_v1.json": "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9",
 }
 

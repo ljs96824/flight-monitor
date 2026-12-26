@@ -685,20 +685,41 @@ def _who_summary(values) -> str:
 
 
 def _budget_summary(values) -> str:
-    max_budget = _first(values, "max_budget")
-    target = _first(values, "target_price")
-    scope = _first(
-        values,
-        "max_budget_scope",
-        _first(values, "budget_scope", "per_person"),
+    strategy = (_first(values, "price_strategy") or _first(values, "budget_strategy") or "explicit").strip() or "explicit"
+    if strategy == "low_price_alert":
+        return "进入低价区提醒"
+    force_all = (
+        _first(values, "monitor_mode", "precise").strip() == "precise"
+        and (_first(values, "cabin_arrangement", "economy_all").strip() or "economy_all") in {"business_all", "mixed"}
     )
-    scope_label = "全员" if scope in {"all", "total"} else "单人"
-    if max_budget:
-        text = f"最高¥{max_budget}({scope_label})"
-        if target:
-            text += f" · 理想¥{target}"
-        return text
-    return f"自动判断({scope_label}口径)"
+
+    def amount(key):
+        try:
+            return max(0, int(_first(values, key, "0")))
+        except ValueError:
+            return 0
+
+    def label(scope):
+        return "全员" if force_all or _form_scope(scope) == "total" else "单人"
+
+    max_int = amount("max_budget")
+    target_int = amount("target_price")
+    if strategy == "explicit" and not max_int and target_int:
+        target_label = label(_first(values, "target_price_scope", "per_person"))
+        derived_max = round(target_int * 1.5)
+        return f"最高¥{derived_max}({target_label}·自动推导) · 理想¥{target_int}"
+
+    max_scope = _first(values, "max_budget_scope", _first(values, "budget_scope", "per_person"))
+    max_label = label(max_scope)
+    if strategy == "auto_judge" or not max_int:
+        return f"自动判断({max_label}口径)"
+    text = f"最高¥{max_int}({max_label})"
+    if target_int:
+        target_label = label(_first(values, "target_price_scope", max_scope))
+        text += f" · 理想¥{target_int}"
+        if target_label != max_label:
+            text += f"({target_label})"
+    return text
 
 
 def _feasibility_summary(values) -> str:
@@ -979,7 +1000,7 @@ def _form_scope(value) -> str:
         "\u5168\u5458",
         "\u5168\u90e8\u4eba",
     }:
-        return "all"
+        return "total"
     return "per_person"
 
 
@@ -1106,22 +1127,43 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
         }
     )
 
-    budget_scope = _form_scope(
-        _first_defined(hard.get("max_budget_scope"), data.get("max_budget_scope"), hard.get("budget_scope"), data.get("budget_scope"))
+    max_budget_source = _first_defined(
+        hard.get("max_budget_source"), constraints.get("max_budget_source"),
+        soft.get("max_budget_source"), data.get("max_budget_source"),
     )
-    target_scope = _form_scope(
-        _first_defined(hard.get("target_price_scope"), data.get("target_price_scope"), budget_scope)
+    price_strategy = _first_defined(hard.get("budget_strategy"), constraints.get("budget_strategy"), default="explicit")
+    raw_target_price = _first_defined(
+        hard.get("target_price"), data.get("target_price"), constraints.get("ideal_price"), soft.get("target_price")
     )
+    # A legacy explicit cap may also equal 1.5 times the target.
+    is_auto_derived_max = (
+        max_budget_source == "auto_derived_from_target"
+        and price_strategy == "explicit"
+        and raw_target_price not in (None, "", 0, "0")
+    )
+    if is_auto_derived_max:
+        target_scope = _form_scope(_first_defined(
+            hard.get("target_price_scope"), data.get("target_price_scope"),
+            constraints.get("target_price_scope"), soft.get("target_price_scope"), "per_person",
+        ))
+        budget_scope = target_scope
+        max_budget = ""
+    else:
+        budget_scope = _form_scope(_first_defined(
+            hard.get("max_budget_scope"), data.get("max_budget_scope"), hard.get("budget_scope"), data.get("budget_scope")
+        ))
+        target_scope = _form_scope(_first_defined(hard.get("target_price_scope"), data.get("target_price_scope"), budget_scope))
+        max_budget = _first_defined(hard.get("max_budget"), data.get("max_budget"), constraints.get("max_price"))
     tolerance = _first_defined(soft.get("price_tolerance"), default=100)
     tolerance_text = str(tolerance)
     values.update(
         {
-            "price_strategy": _first_defined(hard.get("budget_strategy"), constraints.get("budget_strategy"), default="explicit"),
-            "budget_strategy": _first_defined(hard.get("budget_strategy"), constraints.get("budget_strategy"), default="explicit"),
-            "max_budget": _first_defined(hard.get("max_budget"), data.get("max_budget"), constraints.get("max_price")),
+            "price_strategy": price_strategy,
+            "budget_strategy": price_strategy,
+            "max_budget": max_budget,
             "max_budget_scope": budget_scope,
             "budget_scope": budget_scope,
-            "target_price": _first_defined(hard.get("target_price"), data.get("target_price"), constraints.get("ideal_price")),
+            "target_price": raw_target_price,
             "target_price_scope": target_scope,
             "price_tolerance_mode": tolerance_text if tolerance_text in {"0", "100", "300"} else "custom",
             "price_tolerance_custom": tolerance if tolerance_text not in {"0", "100", "300"} else "",
@@ -1344,4 +1386,5 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
     )
     for legacy_name in LEGACY_RAW_TIME_WINDOW_FIELDS:
         values.pop(legacy_name, None)
+    values.pop("max_budget_source", None)
     return values

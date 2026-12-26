@@ -333,7 +333,7 @@ class LogFaultGuards(unittest.TestCase):
             "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),
             "request_cache.py": (53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"),
             "research_state_store.py": (3349, "6c581b2fdc22fc228b581a21b65224a363b6416ac3eb603ffd748c724e7d9326"),
-            "subscription_repository.py": (12753, "0744f3ac551fc5505b0592e60c9fafb11b5faa79a53495b94983008c86e8abd6"),
+            "subscription_repository.py": (13893, "504c3aebb6298614323abb1eaddad6e9ebc1cb5735834dbf219227950f4a818d"),
         }
         for name, lock in expected.items():
             raw = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
