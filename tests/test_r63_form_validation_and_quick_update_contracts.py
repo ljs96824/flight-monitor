@@ -427,7 +427,7 @@ class TestTrack4Guards(unittest.TestCase):
             "tests/test_r56_greater_china_rates_and_domestic_airline_code_contracts.py": (14246, "66484308a5e623e4994ce6e978f5c50e1c7c8089941765dd722a5602e86a8ddc"),
             "tests/test_r59_cabin_anomaly_and_unbounded_budget_contracts.py": (11605, "ac7b5626a1145efd6d8ab797c2dda9bba3ab1d1c9afc76cf6e0c08d1a527a903"),
             "tests/test_r60_notifier_timestamp_daytime_and_zone_contracts.py": (16624, "5672dbff76d3d7d9498c086686a98c33d86bc798dd5f371c562151584123fcc7"),
-            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "68c4b4c2c597d177f05a09e5a904dfcb3fb7e1aafedd27034e699515d6ec0dd2"),
+            "tests/test_r61_price_estimator_missing_price_and_baggage_contracts.py": (18335, "056944ce715e5c65973753ae84aa457751c166267cec3fa8172bde500e364081"),
             "tests/test_r62_comparable_percentile_domestic_baggage_and_redeye_contracts.py": (34152, "76af9c20a887277773d0025b31ce0054ffae6b51d2699fd656aa1e57b305b287"),
         }
         restored = {}
@@ -496,7 +496,7 @@ class TestTrack4Guards(unittest.TestCase):
                                  "tests/test_r41_legitimate_empty_response_contracts.py"}},
                  "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
                  "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
-                 "notifier.py": (674919, "58a51f785ac5b25af87e3fe75ce087a82484d1bc6584293072b6db7c31d05149")}
+                 "notifier.py": (678109, "11039470d364dada701884ddb9cb76f376b8803a7edf7c238d509c23b89a4190")}
         files.update(r58.EXTRA)
         files.update(evolved_guards)
         files["atomic_json_store.py"] = (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71")

@@ -28,7 +28,7 @@ LEDGER = "api_usage.json"
 PROTECTED = {
     "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
     "analyzer.py": (583835, "c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988"),
-    "notifier.py": (674919, "58a51f785ac5b25af87e3fe75ce087a82484d1bc6584293072b6db7c31d05149"),
+    "notifier.py": (678109, "11039470d364dada701884ddb9cb76f376b8803a7edf7c238d509c23b89a4190"),
     "email_notifier.py": (12567, "9be9f9125039e5267b53040b0eb6b5e06d71f78d080ab56f9121c4e5390d1d89"),
     "delivery_receipts.py": (28106, "e0a56bdaa8c5788a27422785eb99489af247537435d3122fae39d19b10e9221d"),
     "subscription_preflight.py": (5492, "e59793ca54c205fd0328b3dd5d1a76432acd5b8358a1549d8d4e3c774226a8c6"),
