@@ -47,9 +47,9 @@ ALIAS = "notification_privacy_level"
 GOALS = "notification_goals"
 PROTECTED = {'main.py': (196457, 'ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26'),
  'delivery_receipts.py': (28106, 'e0a56bdaa8c5788a27422785eb99489af247537435d3122fae39d19b10e9221d'),
- 'web_form.py': (132908, 'e069aa03472332ab67689e491b8cbe48ad2d4e770d648385b9738b229fc536e9'),
+ 'web_form.py': (133576, 'ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff'),
  'notification_config.py': (1941, 'df145e6ce9191d5a71beb5595a965d2f7e53db0822bef609a9778dc5d06dc452'),
- 'form_structure.py': (54341, 'dee1275d4f7ae047edbff1efa32db07dfcd2753bc4659e86a14ce3e52efb5fbe'),
+ 'form_structure.py': (56268, '3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59'),
  'form_concepts.py': (37206, 'cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6'),
  'form_pages.py': (77998, 'f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02'),
  'companion_constraints.py': (3037, 'a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b'),
@@ -93,7 +93,7 @@ LOCKS = {'notifier.py': {'build_notification_payload': '5db09e4d9d42c04def2766c5
              '_deliver_notification': 'f2d8c073a3271dadde15f04ec1687a6a8d8f0e6070e4eefc5811d9cfef1e55c3',
              '_process_scheduled_subscription': '62049ca63069c7146bc2705f65677e54060d94399d7969a3dc3374e275bfebb7',
              'load_file_subscriptions': '0fd28d630849bf786d7a892fd90bc3a1ff3e4a0d9a32a513d45a98a0e161f390'},
- 'web_form.py': {'build_subscription': 'd9138bc2be4914a303a116b0fe0321eca8443b2a46147ba2335a5622c2305432'},
+ 'web_form.py': {'build_subscription': '2ba7ea206f41d53c0d0d8686be8fcd3c9b81783b5a07bdcb01536af2bcf0e5be'},
  'atomic_json_store.py': {'update_json': '78f415d4292bf9b893aaaab9b76573ea32d9c45a5405cd200d452b7ba07e6b02'}}
 
 

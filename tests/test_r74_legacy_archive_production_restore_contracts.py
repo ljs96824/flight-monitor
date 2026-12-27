@@ -30,10 +30,10 @@ PROTECTED = {
     **r73.PROTECTED,
     "runtime_backup.py": (47264, "9f59777ef37c2b3192d845bac1f9c3dccd35f91dc24505ce80e07801e27322cb"),
     "tests/test_r72_pre_restore_output_dir_prevalidation_contracts.py": (
-        12088, "89290760b84e00bb33f2853dc1027126098bfe6164b9789c8640ea3e163de69f",
+        12088, "f01bcbb39f08f094cf8c8e9e63f0b30b553c4a3c1ab1708b2f9bf0f5fb614f8e",
     ),
     "tests/test_r73_runtime_business_file_classification_contracts.py": (
-        21135, "87893555da9ed2b51413fb8eb61516aac50767423cf6517ed779f16e7d68ca5b",
+        21135, "4cfbeeeb10a3dd83745d2dd4dcfea85adbdcdbe54fa45dc2f379d4c3a0d1bf4f",
     ),
 }
 

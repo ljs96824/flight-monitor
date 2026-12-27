@@ -50,7 +50,7 @@ PROTECTED = {
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "test_api_usage_fail_closed.py": (11558, "2a9987584ac634a1de48a12a40dae86edb6ea580bdcbd75e95fc94ccdcd71d60"),
     "tests/test_caliber_guard.py": (1765, "b45bf11534424a48ee75a785fa2dcdae03a93f1a43f6885ff683fbb7f7929231"),
-    "tests/test_r68_display_caliber_alignment_contracts.py": (19298, "8c1f3b0813ae4a52bfbb4e38dafc3c46196dc9f2f0b9b8542233bc4b2e8132a4"),
+    "tests/test_r68_display_caliber_alignment_contracts.py": (19298, "a84226723e37115658fe7bb05253d08ac5d9e2f68034ade74283776f6add7fd1"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),
 }
 
