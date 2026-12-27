@@ -1460,7 +1460,64 @@ def format_price_change(current_price, previous_price) -> str:
         return f"📉 比上次便宜¥{abs(diff):,.0f}（下降{abs(pct):.1f}%）"
     return f"📈 比上次贵¥{diff:,.0f}（上涨{pct:.1f}%）"
 
+def _notifier_baggage_is_unbound(flight):
+    if not isinstance(flight, dict):
+        return False
+    negatives = {"flight_number_match_only", "cross_offer", "unmatched"}
+    quote_id = flight.get("quote_offer_id") or flight.get("offer_id")
+    for node in _baggage_payloads(flight):
+        if not isinstance(node, dict):
+            continue
+        if (node.get("applicable_to_current_quote") is False or node.get("baggage_offer_matched") is False
+                or node.get("baggage_applicability") in negatives):
+            return True
+        baggage_id = node.get("baggage_offer_id")
+        if ((baggage_id and quote_id and baggage_id != quote_id)
+                or (node.get("quote_offer_id") and baggage_id and node["quote_offer_id"] != baggage_id)
+                or (node is not flight and node.get("offer_id") and quote_id and node["offer_id"] != quote_id)):
+            return True
+    return False
+
+
+def _notifier_refund_nodes(value):
+    if isinstance(value, dict):
+        yield value
+        for key in ("extra", "refund_change", "fare_rules", "refund", "change", "fare_verification"):
+            if key in value:
+                yield from _notifier_refund_nodes(value[key])
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _notifier_refund_nodes(item)
+
+
+def _notifier_refund_change_is_unbound(flight):
+    if not isinstance(flight, dict):
+        return False
+    nodes = list(_notifier_refund_nodes(flight))
+    negatives = {"flight_number_match_only", "cross_offer", "unmatched"}
+    refund_negatives = negatives | {"inferred"}
+    native = any(node.get("refund_change_offer_matched") is True for node in nodes)
+    quote_id = flight.get("quote_offer_id") or flight.get("offer_id") or flight.get("quote_id")
+    for node in nodes:
+        if (node.get("applicable_to_current_quote") is False or node.get("refund_change_offer_matched") is False
+                or node.get("refund_change_applicability") in refund_negatives):
+            return True
+        # A native refund rule survives enrichment of baggage alone.
+        if not native and (node.get("baggage_offer_matched") is False
+                           or node.get("baggage_applicability") in negatives):
+            return True
+        proof = node.get("refund_change_offer_id")
+        if quote_id and any(v and v != quote_id for v in (
+                proof, node.get("offer_id") if node is not flight else None,
+                node.get("quote_offer_id") if node is not flight else None)):
+            return True
+    return False
+
+
 def format_baggage(extra):
+    pending = "🧳 托运行李：权益未确认（请以支付页票规为准）"
+    if _notifier_baggage_is_unbound({"extra": extra}):
+        return [pending]
     lines = []
     bag = extra.get("baggage_detail", {})
     checked = bag.get("checked", {})
@@ -1479,8 +1536,19 @@ def format_baggage(extra):
         else:
             text = "权益未确认（请以支付页票规为准）"
         lines.append(f"🧳 托运行李：{text}")
-    else:
+    elif (checked.get("is_free") is False or extra.get("checked_baggage_allowed") is False
+          or any(isinstance(b, dict) and b.get("type") in ("checked", "hold", "checked_baggage")
+                 and b.get("is_free") is False for b in extra.get("baggage") or [])):
         lines.append("🧳 托运行李：不含免费托运，需另购")
+    elif _has_free_checked_baggage({"extra": extra}):
+        lines.append("🧳 行李：含托运行李（详情以航司规定为准）")
+    elif checked or any(
+            isinstance(b, dict) and b.get("type") in ("checked", "hold", "checked_baggage")
+            and any(_positive_baggage_number(b.get(k)) for k in ("quantity", "weight", "weight_kg"))
+            for b in extra.get("baggage") or []):
+        lines.append(pending)
+    else:
+        lines.append("🧳 行李：请查询航司官网确认托运额度")
 
     if _positive_baggage_number(carry_on.get("quantity")):
         prefix = "需付费" if carry_on.get("is_free") is False else "免费"
@@ -1489,12 +1557,6 @@ def format_baggage(extra):
             text += f"（每件≤{carry_on['weight_kg']}kg）"
         lines.append(text)
 
-    if not bag:
-        lines = []
-        if _has_free_checked_baggage({"extra": extra}):
-            lines.append("🧳 行李：含托运行李（详情以航司规定为准）")
-        else:
-            lines.append("🧳 行李：不含免费托运，支付页需确认" if extra.get("baggage") else "🧳 行李：请查询航司官网确认托运额度")
     return lines
 
 
@@ -1617,6 +1679,9 @@ def _seat_selection_line(extra: dict) -> str:
 
 
 def _refund_change_lines(extra: dict) -> list[str]:
+    quote_id = extra.get("quote_offer_id") or extra.get("offer_id") or extra.get("quote_id")
+    if _notifier_refund_change_is_unbound({"extra": extra, "quote_offer_id": quote_id}):
+        return ["🔄 改签：改签规则待确认", "💰 退票：退票规则待确认"]
     detail = extra.get("refund_change") or {}
     lines = []
     for key, flag, label, prefix, before in (("change", "changeable", "改签", "🔄 改签：", "出发前"),
@@ -1768,10 +1833,11 @@ def generate_pros_cons(flight, all_flights):
         cons.append(f"需转机{stops}次")
 
     extra = flight.get("extra", {})
-    if extra.get("refundable") and extra.get("changeable"):
-        pros.append("可退可改，灵活度高")
-    elif not extra.get("refundable"):
-        cons.append("不可退票")
+    if not _notifier_refund_change_is_unbound(flight):
+        if extra.get("refundable") is True and extra.get("changeable") is True:
+            pros.append("可退可改，灵活度高")
+        elif extra.get("refundable") is False:
+            cons.append("不可退票")
 
     airlines = {seg.get("airline", "") for seg in flight.get("segments", []) if seg.get("airline")}
     if len(airlines) == 1:
@@ -1887,7 +1953,8 @@ def _unverified_baggage_allowance(flight, rules, checked):
 
 def _compact_baggage_line(flight: dict) -> str:
     eligibility = flight.get("checked_baggage_eligibility") or {}
-    if eligibility.get("state") == "pending_confirmation" or flight.get("pending_baggage_confirmation"):
+    if (eligibility.get("state") == "pending_confirmation" or flight.get("pending_baggage_confirmation")
+            or _notifier_baggage_is_unbound(flight)):
         return "行李:权益未确认(支付页核实)"
     if eligibility.get("state") == "paid_allowed_known_fee":
         return "行李:允许付费托运(未含在票价内)"
@@ -1903,21 +1970,23 @@ def _compact_baggage_line(flight: dict) -> str:
         if pieces:
             return f"🧳 托运：免费{pieces}件" + (f"≤{weight}kg" if weight else "")
         return f"🧳 托运：免费{weight}kg" if weight else "🧳 托运：免费"
-    if (baggage_rules.get("included") is False or baggage_rules.get("included_in_fare") is False
-            or checked.get("is_free") is False
-            or (flight.get("has_baggage_info") and checked and not _positive_baggage_number(checked.get("quantity")))):
+    if fare_rules.get("source") != "国内标准规则推断" and (
+            baggage_rules.get("included") is False or baggage_rules.get("included_in_fare") is False
+            or checked.get("is_free") is False or any(
+                node.get("checked_baggage_allowed") is False
+                or (node.get("type") in ("checked", "hold", "checked_baggage") and node.get("is_free") is False)
+                for node in _baggage_payloads(flight) if isinstance(node, dict))):
         return "🧳 托运：不含免费托运"
     if _unverified_baggage_allowance(flight, baggage_rules, checked):
         return "行李:权益未确认(支付页核实)"
-    if not flight.get("has_baggage_info"):
-        return "🧳 行李：请查询航司官网"
-    return "🧳 托运：不含免费托运"
+    return "🧳 行李：请查询航司官网"
 
 
 def _compact_refund_line(flight: dict) -> str:
     pending = "🔄 退改：资格待确认(支付页核实)"
     if (flight.get("pending_refund_change_confirmation") or flight.get("filter_reason_code") == "refund_change_pending_confirmation"
-            or (flight.get("refund_change_eligibility") or {}).get("state") == "pending_confirmation"):
+            or (flight.get("refund_change_eligibility") or {}).get("state") == "pending_confirmation"
+            or _notifier_refund_change_is_unbound(flight)):
         return pending
     rules = flight.get("fare_rules") or {}
     terms = [((rules.get(k) or {}).get("allowed"), (rules.get(k) or {}).get("fee")) for k in ("change", "refund")]
@@ -1939,7 +2008,8 @@ def _compact_refund_line(flight: dict) -> str:
             elif isinstance(fee, bool) or fee in (None, "", "退改费用待确认"):
                 labels.append(f"可{label}(退改费用待确认)")
             else:
-                labels.append("可" + label if standard else f"可{label}({fee})")
+                fee_text = f"¥{fee:g}" if isinstance(fee, (int, float)) else str(fee).strip()
+                labels.append(f"可{label}({fee_text})")
         else:
             labels.append("不可" + label if allowed is False else label + "待确认")
     return "🔄 退改：" + " · ".join(labels)
@@ -4870,7 +4940,8 @@ def _purchase_mode_note(mode: str) -> str:
 def _pushplus_baggage_line_for_flight(flight: dict | None) -> str:
     flight = flight or {}
     eligibility = flight.get("checked_baggage_eligibility") or {}
-    if eligibility.get("state") == "pending_confirmation" or flight.get("pending_baggage_confirmation"):
+    if (eligibility.get("state") == "pending_confirmation" or flight.get("pending_baggage_confirmation")
+            or _notifier_baggage_is_unbound(flight)):
         return "行李:权益未确认(支付页核实)"
     if eligibility.get("state") == "paid_allowed_known_fee":
         return "行李:允许付费托运(未含在票价内)"
@@ -4878,8 +4949,7 @@ def _pushplus_baggage_line_for_flight(flight: dict | None) -> str:
     detail = extra.get("baggage_detail") or flight.get("baggage_detail") or {}
     checked = detail.get("checked") or {}
     free = _has_free_checked_baggage(flight)
-    if (flight.get("has_baggage_info") and checked and not checked.get("quantity")
-            and not free):
+    if flight.get("has_baggage_info") and checked.get("is_free") is False and not free:
         return "行李:不含免费托运(支付页核实)"
     estimate = flight.get("price_estimate") or {}
     for item in estimate.get("extra_items") or []:
@@ -4914,15 +4984,14 @@ def _pushplus_baggage_line_for_flight(flight: dict | None) -> str:
         return "行李:不含免费托运(支付页核实)"
     if _unverified_baggage_allowance(flight, baggage, checked):
         return "行李:权益未确认(支付页核实)"
-    if extra.get("baggage") or flight.get("has_baggage_info"):
-        return "行李:不含免费托运(支付页核实)"
     return "行李:支付页需确认"
 
 
 def _verification_refund_line_for_flight(flight: dict | None) -> str:
     flight = flight or {}
     if (flight.get("pending_refund_change_confirmation") or flight.get("filter_reason_code") == "refund_change_pending_confirmation"
-            or (flight.get("refund_change_eligibility") or {}).get("state") == "pending_confirmation"):
+            or (flight.get("refund_change_eligibility") or {}).get("state") == "pending_confirmation"
+            or _notifier_refund_change_is_unbound(flight)):
         return "退改:资格待确认(支付页核实)"
     fare_rules = flight.get("fare_rules") or {}
     refund = fare_rules.get("refund") or {}
@@ -10023,6 +10092,8 @@ def _same_day_leg_links(flight: dict, date_str: str, limit: int = 6) -> str:
 
 def _same_day_leg_baggage_text(flight: dict | None) -> str:
     flight = flight or {}
+    if not flight.get("baggage_line") and _notifier_baggage_is_unbound(flight):
+        return "权益未确认(支付页核实)"
     fare_rules = flight.get("fare_rules") if isinstance(flight.get("fare_rules"), dict) else {}
     baggage_rules = fare_rules.get("baggage") if isinstance(fare_rules.get("baggage"), dict) else {}
     return str(
@@ -10159,14 +10230,7 @@ def _same_day_alternative_card(item: dict, payload: dict) -> str:
     dep_airport = str(first.get("dep_airport") or "").strip().upper()
     arr_airport = str(last.get("arr_airport") or "").strip().upper()
     price = item.get("price") if item.get("price") is not None else flight.get("price")
-    fare_rules = flight.get("fare_rules") if isinstance(flight.get("fare_rules"), dict) else {}
-    baggage_rules = fare_rules.get("baggage") if isinstance(fare_rules.get("baggage"), dict) else {}
-    baggage = (
-        item.get("baggage")
-        or flight.get("baggage_line")
-        or baggage_rules.get("note")
-        or "以支付页为准"
-    )
+    baggage = item.get("baggage") or _same_day_leg_baggage_text(flight)
     unmet_reason = str(
         item.get("unmet_reason")
         or item.get("feasibility")
@@ -13051,7 +13115,9 @@ def _domestic_baggage_line(plan: dict) -> str:
     for flight in _plan_flights(plan):
         baggage = ((flight.get("fare_rules") or {}).get("baggage") or {})
         note = str(baggage.get("note") or "").strip()
-        if baggage.get("included") is False or baggage.get("included_in_fare") is False:
+        if _notifier_baggage_is_unbound(flight):
+            note = "权益未确认(支付页核实)"
+        elif baggage.get("included") is False or baggage.get("included_in_fare") is False:
             note = note or "托运需另购"
         elif _has_free_checked_baggage(flight):
             if _positive_baggage_number(baggage.get("checked_kg")):
@@ -13070,6 +13136,10 @@ def _domestic_refund_line(plan: dict) -> str:
         return refund_line
     parts = []
     for flight in _plan_flights(plan):
+        if _notifier_refund_change_is_unbound(flight):
+            if "资格待确认(支付页核实)" not in parts:
+                parts.append("资格待确认(支付页核实)")
+            continue
         refund = ((flight.get("fare_rules") or {}).get("refund") or {})
         text = "，".join(
             item
@@ -13289,9 +13359,12 @@ def _plan_refund_line(plan: dict) -> str:
         fare_rules = flight.get("fare_rules") or {}
         refund = fare_rules.get("refund") or {}
         if refund.get("label") or refund.get("note"):
-            text = refund.get("note") or refund.get("label")
-            if refund.get("label") and refund.get("note"):
-                text = f"{refund.get('label')}，{refund.get('note')}"
+            if _notifier_refund_change_is_unbound(flight):
+                text = "资格待确认(支付页核实)"
+            else:
+                text = refund.get("note") or refund.get("label")
+                if refund.get("label") and refund.get("note"):
+                    text = f"{refund.get('label')}，{refund.get('note')}"
             if text and text not in lines:
                 lines.append(str(text))
         source_note = fare_rules.get("source_note")

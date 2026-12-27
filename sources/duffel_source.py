@@ -16,6 +16,10 @@ from sources.base import FlightSource
 DUFFEL_URL = "https://api.duffel.com/air/offer_requests"
 
 
+def _duffel_positive_allowance(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < float("inf")
+
+
 def _parse_duffel_condition(condition):
     if not isinstance(condition, dict) or not isinstance(condition.get("allowed"), bool):
         return None, None
@@ -259,63 +263,75 @@ class DuffelSource(FlightSource):
         for offer_slice in slices:
             for segment in offer_slice.get("segments") or []:
                 for passenger in segment.get("passengers") or []:
+                    if not isinstance(passenger, dict) or not isinstance(passenger.get("baggages"), list):
+                        continue
                     for bag in passenger.get("baggages") or []:
+                        if not isinstance(bag, dict):
+                            continue
                         allowance = bag.get("quantity")
                         if allowance is None:
                             allowance = bag.get("weight")
+                        is_free = _duffel_positive_allowance(allowance)
+                        # Raw typed entries are also consumed directly, without baggage_detail.
+                        if (bag.get("type") in ("checked", "carry_on") and not is_free
+                                and not (isinstance(allowance, (int, float))
+                                         and not isinstance(allowance, bool) and allowance == 0)):
+                            is_free = None
                         baggage.append(
                             {
                                 "type": bag.get("type", ""),
                                 "quantity": bag.get("quantity", 0),
                                 "weight": bag.get("weight"),
                                 "weight_unit": bag.get("weight_unit"),
-                                "is_free": (isinstance(allowance, (int, float)) and not isinstance(allowance, bool)
-                                            and 0 < allowance < float("inf")),
+                                "is_free": is_free,
                             }
                         )
         return baggage
 
     def _baggage_detail(self, slices: list[dict]) -> dict:
-        baggage_info = {
-            "checked": {
-                "quantity": 0,
-                "weight_kg": None,
-                "is_free": False,
-            },
-            "carry_on": {
-                "quantity": 0,
-                "weight_kg": None,
-                "is_free": False,
-            },
-        }
+        segments = [seg for sl in slices or [] if isinstance(sl, dict)
+                    for seg in sl.get("segments") or [] if isinstance(seg, dict)]
+        baggages_observed = bool(segments) and all(
+            seg.get("passengers") and all(
+                isinstance(p, dict) and isinstance(p.get("baggages"), list)
+                for p in seg["passengers"]
+            ) for seg in segments
+        )
+        detail = {}
+        unknown = set()
+        for segment in segments:
+            for passenger in segment.get("passengers") or []:
+                if not isinstance(passenger, dict) or not isinstance(passenger.get("baggages"), list):
+                    continue
+                for bag in passenger["baggages"]:
+                    if not isinstance(bag, dict):
+                        unknown.add("checked")
+                        continue
+                    kind = bag.get("type")
+                    if kind not in ("checked", "carry_on"):
+                        continue
+                    qty = bag.get("quantity")
+                    allowance = qty if qty is not None else bag.get("weight")
+                    if _duffel_positive_allowance(allowance):
+                        entry = detail.setdefault(kind, {"is_free": True, "weight_kg": None})
+                        entry["quantity"] = qty if _duffel_positive_allowance(qty) else 0
+                        weight = self._weight_kg(bag)
+                        if weight is not None:
+                            entry["weight_kg"] = weight
+                    elif not (isinstance(allowance, (int, float))
+                              and not isinstance(allowance, bool) and allowance == 0):
+                        unknown.add(kind)
 
-        for offer_slice in slices:
-            for segment in offer_slice.get("segments") or []:
-                for passenger in segment.get("passengers") or []:
-                    for bag in passenger.get("baggages") or []:
-                        bag_type = bag.get("type", "")
-                        quantity = bag.get("quantity", 0) or 0
-
-                        if bag_type == "checked" and quantity > 0:
-                            baggage_info["checked"]["quantity"] = quantity
-                            baggage_info["checked"]["is_free"] = True
-                            weight_kg = self._weight_kg(bag)
-                            if weight_kg is not None:
-                                baggage_info["checked"]["weight_kg"] = weight_kg
-
-                        elif bag_type == "carry_on" and quantity > 0:
-                            baggage_info["carry_on"]["quantity"] = quantity
-                            baggage_info["carry_on"]["is_free"] = True
-                            weight_kg = self._weight_kg(bag)
-                            if weight_kg is not None:
-                                baggage_info["carry_on"]["weight_kg"] = weight_kg
-
-        return baggage_info
+        # Only a complete passenger manifest can prove an absent allowance.
+        for kind in ("checked", "carry_on"):
+            if baggages_observed and kind not in detail and kind not in unknown:
+                detail[kind] = {"quantity": 0, "weight_kg": None, "is_free": False}
+        return detail
 
     @staticmethod
     def _weight_kg(bag: dict):
         weight = bag.get("weight")
-        if weight is None:
+        if not _duffel_positive_allowance(weight):
             return None
 
         unit = bag.get("weight_unit", "kg")
