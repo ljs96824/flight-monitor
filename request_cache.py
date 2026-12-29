@@ -922,6 +922,23 @@ def cached_fetch(
             return value, status
         return value
 
+    def is_panel_only_skip(entry):
+        result = entry.get("result") if isinstance(entry, dict) else None
+        return isinstance(result, dict) and (
+            str(result.get("source_status") or "").strip().lower() == "skipped_panel_only"
+            or str(result.get("collection_state") or "").strip().lower() == "panel_missing"
+        )
+
+    def is_reusable_memory_cache(entry):
+        if not isinstance(entry, dict) or key in _round_only_result_keys or is_panel_only_skip(entry):
+            return False
+        if str(entry.get("cache_status") or "").strip().lower() in {"skipped", "round_empty", "round_failed"}:
+            return False
+        result = entry.get("result")
+        if not isinstance(result, dict):
+            return False
+        return not str(result.get("source_status") or "").strip().lower().startswith("skipped")
+
     if cabin is not None:
         cabin_class = cabin
     key = cache_key(source, origin, dest, date_str, passengers, cabin_class)
@@ -934,6 +951,12 @@ def cached_fetch(
         reason=request_reason,
     )
     _record_request(source_name)
+
+    # 未采只对面板查询有效，主行程仍须查找可用报价或实际采集。
+    if not panel_only_request and is_panel_only_skip(_request_cache.get(key)):
+        _request_cache.pop(key, None)
+        _round_only_result_keys.discard(key)
+        _resolved_request_keys_this_round.discard(key)
 
     if _current_stats_round_id and key in _resolved_request_keys_this_round:
         memory_entry = _request_cache.get(key)
@@ -983,6 +1006,7 @@ def cached_fetch(
                 "result": copy.deepcopy(panel_result),
                 "cache_status": "panel",
             }
+            _round_only_result_keys.discard(key)
             if _current_stats_round_id:
                 _resolved_request_keys_this_round.add(key)
             safe_log(
@@ -1004,13 +1028,7 @@ def cached_fetch(
             "collection_label": "今日未采",
             "collected_at": None,
         }
-        _request_cache[key] = {
-            "fetched_at": datetime.now().isoformat(timespec="seconds"),
-            "result": copy.deepcopy(skipped_result),
-            "cache_status": "skipped",
-        }
-        if _current_stats_round_id:
-            _resolved_request_keys_this_round.add(key)
+        _store_round_only_result(key, skipped_result, "skipped")
         safe_log(
             f"[面板只读] 源={source_name} 航线={key[1]}->{key[2]} "
             f"日期={key[3]} 结果=今日未采 不补采"
@@ -1020,7 +1038,7 @@ def cached_fetch(
 
     if not force_fresh:
         memory_entry = _request_cache.get(key)
-        if memory_entry and _fresh(memory_entry.get("fetched_at"), ttl_seconds):
+        if is_reusable_memory_cache(memory_entry) and _fresh(memory_entry.get("fetched_at"), ttl_seconds):
             _record_hit(source_name)
             safe_log(f"[缓存命中] {key[:4]} 复用已有结果,不重复调API")
             if _current_stats_round_id:
@@ -1038,6 +1056,7 @@ def cached_fetch(
                     "fetched_at": fetched_at,
                     "result": copy.deepcopy(persisted),
                 }
+                _round_only_result_keys.discard(key)
                 if _current_stats_round_id:
                     _resolved_request_keys_this_round.add(key)
                 cached_result = copy.deepcopy(persisted)
@@ -1198,6 +1217,7 @@ def cached_fetch(
             "result": stored,
             "cache_status": "cache" if is_source_cache else "fresh",
         }
+        _round_only_result_keys.discard(key)
         if _current_stats_round_id:
             _resolved_request_keys_this_round.add(key)
         if persist:

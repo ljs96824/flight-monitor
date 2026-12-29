@@ -421,6 +421,18 @@ class TestTrack4Guards(unittest.TestCase):
                     "87ddfdf2bfdfc728057901b36751a544287568ef6f54ba1d8a14638daf43e082",
                     1,
                 )
+            # Restore pre-R95 locks only for the historical R54/R55 handoff replay.
+            if path.startswith(("tests/test_r54_", "tests/test_r55_")):
+                src = src.replace(
+                    '54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"',
+                    '53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"',
+                    1,
+                )
+                src = src.replace(
+                    "5978032d7a7a1462d0c77dc75ef4359d5cf0ba8a98c6ea2c8c337dabcf2e31c9",
+                    "6680473b730fee826f72c937d84d148e66de060ae2dd023865c9761ffdaaa4e3",
+                    1,
+                )
             return src
 
         evolved_guards = {
