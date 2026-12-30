@@ -23,7 +23,8 @@ from subscription_preflight import shanghai_today
 
 DEFAULT_DATA_DIR = Path(__file__).parent / "data" / "price_calendar"
 WEEKDAY_NAMES = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-CALENDAR_STATUSES = frozenset({"success", "empty", "failed", "stale"})
+CALENDAR_STATUSES = frozenset({"success", "empty", "failed", "stale", "skipped"})
+_SKIP_FIELDS = ("source_status", "skip_reason", "skipped_reason", "collection_state", "last_skip_at")
 DEFAULT_STALE_HOURS = 6
 
 
@@ -113,7 +114,16 @@ def _normalized_calendar_record(
 
     status = str(record.get("status") or "").strip().lower()
     if status not in CALENDAR_STATUSES:
-        status = "success" if _valid_price(record.get("min_price")) else "empty"
+        if _valid_price(record.get("min_price")):
+            status = "success"
+        elif (
+            str(record.get("source_status") or "").strip().lower().startswith("skipped")
+            or str(record.get("collection_state") or "").strip().lower() == "panel_missing"
+            or str(record.get("skip_reason") or record.get("skipped_reason") or "").strip()
+        ):
+            status = "skipped"
+        else:
+            status = "empty"
     deadline = _parse_timestamp(stale_after)
     current = now or _shanghai_now()
     if current.tzinfo is None:
@@ -183,6 +193,15 @@ def _status_text(record: dict) -> str:
     if status == "failed":
         error_type = str(record.get("error_type") or "原因未知")
         return f"采集失败({error_type})"
+    if status == "skipped":
+        reason = str(record.get("skip_reason") or record.get("skipped_reason") or "").strip()
+        src_status = str(record.get("source_status") or "").strip().lower()
+        c_state = str(record.get("collection_state") or "").strip().lower()
+        if reason == "今日未采" or (
+            not reason and (src_status in {"", "skipped_panel_only"} or c_state == "panel_missing")
+        ):
+            return "今日未采"
+        return f"未采集({reason or src_status or '已跳过'})"
     return ""
 
 
@@ -240,10 +259,28 @@ def _query_dates(target_date: str) -> list[date]:
     return dates
 
 
+class _SkippedCalendarFlights(list):
+    """Carry skip evidence without changing the list interface of _source_fetch."""
+
+    def __init__(self, source_status: str, skip_reason: str, collection_state: str):
+        super().__init__()
+        self.source_status = source_status
+        self.skip_reason = skip_reason
+        self.collection_state = collection_state
+
+
 def _source_fetch(source, origin: str, dest: str, date_str: str, cabin_class: str, passengers=None, ttl_seconds: int = 6 * 60 * 60):
     result = cached_fetch(source, origin, dest, date_str, passengers, cabin_class, ttl_seconds=ttl_seconds)
     if isinstance(result, dict):
         source_status = str(result.get("source_status") or "").strip().lower()
+        collection_state = str(result.get("collection_state") or "").strip().lower()
+        if source_status.startswith("skipped") or collection_state == "panel_missing":
+            skip_status = source_status or "skipped_panel_only"
+            panel_skip = skip_status == "skipped_panel_only" or collection_state == "panel_missing"
+            skip_reason = str(
+                result.get("skipped_reason") or result.get("reason") or ("今日未采" if panel_skip else "")
+            ).strip()
+            return _SkippedCalendarFlights(skip_status, skip_reason, collection_state)
         if source_status.startswith("failed") or source_status in {
             "invalid_date",
             "not_configured",
@@ -328,6 +365,8 @@ def update_calendar(
                 getattr(exc, "source_error_type", None) or type(exc).__name__
             )
             failed = dict(previous)
+            for key in _SKIP_FIELDS:
+                failed.pop(key, None)
             failed.update(
                 {
                     "status": "failed",
@@ -345,6 +384,27 @@ def update_calendar(
             )
             if sleep_seconds:
                 time.sleep(sleep_seconds)
+            continue
+
+        if isinstance(flights, _SkippedCalendarFlights):
+            # No supplier attempt: retain the old quote and its original expiry.
+            skipped = dict(previous)
+            skipped.update(
+                {
+                    "status": "skipped",
+                    "source_status": flights.source_status,
+                    "skip_reason": flights.skip_reason,
+                    "collection_state": flights.collection_state or None,
+                    "last_skip_at": attempt_at,
+                    "round_id": round_id,
+                }
+            )
+            dates[date_str] = skipped
+            save_calendar(route, calendar, data_dir)
+            safe_log(
+                f"[低价日历] 日期={date_str} 状态=skipped "
+                f"原因={flights.source_status}:{flights.skip_reason or '未采集'}"
+            )
             continue
 
         priced = [flight for flight in flights if isinstance(flight, dict) and _valid_price(flight.get("price"))]
@@ -375,6 +435,8 @@ def update_calendar(
             }
         else:
             empty = dict(previous)
+            for key in _SKIP_FIELDS:
+                empty.pop(key, None)
             empty.update(
                 {
                     "status": "empty",
