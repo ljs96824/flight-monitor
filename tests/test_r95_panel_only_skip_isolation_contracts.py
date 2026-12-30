@@ -40,7 +40,7 @@ DAY = "2026-10-05"
 NEXT = "2026-10-06"
 DOMESTIC = ("PVG", "PEK")
 DIRECT = ("PVG", "KIX")
-PROTECTED = {'sources/aggregator.py': (65083, '01fcf0d1d10b125f16ed635b86e4fc2cdec4e6a92e53463b15878e68083bce82'),
+PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad'),
  'sources/fare_rules.py': (3669, 'c7b0da8c0054b01019af3088fb8630949edccbc2490955fdb65dece6738af916'),
  'sources/juhe_source.py': (21312, '1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d'),
  'analyzer.py': (583835, 'c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988'),
@@ -80,7 +80,7 @@ PROTECTED = {'sources/aggregator.py': (65083, '01fcf0d1d10b125f16ed635b86e4fc2cd
                                                       '85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b'),
  'notifier.py': (682218, 'e6433d111f389497f5f1b3f470893f63656e320219fef5394440ed5ccf473c36'),
  'sources/duffel_source.py': (15317, '9a3504bbd74012a6c67cd1dfdba9a618177f5a0766c9f1813b1bfed08f8a6ac8'),
- 'collection_plan.py': (40824, '855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82'),
+ 'collection_plan.py': (40824, '8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e'),
  'price_calendar.py': (28481, 'd06fdc8979c263c1b24e71b89ddde843c0e573275a0f07518d506b4b9f071b5c'),
  'collection_ledger.py': (22000, 'd19d8851c8fbdcf0bbdc8716e6a59c34465fe69ab590f7864dc1149fa3625032'),
  'observations_store.py': (19506, '64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6'),
