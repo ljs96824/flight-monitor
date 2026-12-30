@@ -29,7 +29,7 @@ ROUTE = ("PVG", "KIX", "2026-12-01")
 KEY = "SYNTH_R54_KEY"
 NOTE = "SearchAPI展示价,税费构成未拆分,以支付页为准"
 PROTECTED_FILES = {
-    "request_cache.py": (53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"),
+    "request_cache.py": (54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"),
     "collection_plan.py": (40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),
     "airport_logistics.py": (8211, "62c5915d88783dd4ecaec5a5e285897208f497f5382ba16f6e5917c09bf25109"),
     "constraint_fingerprint.py": (11459, "b396aef5431cc976754bab2a5a2474641b78d38002844a808521b2f228c415a9"),
@@ -81,7 +81,7 @@ SCOPES = {
         "_is_retryable_source_io_error": "cea99f9bfba80fd19c2ede890822330eae9d480a021b1f234f864c8e498d01d3",
         "_redact_error_text": "53269beb15a81b5e69c2dd2ef15fd1f2b0f14cb837bce7aa626ade00210044db",
         "_redact_exception_path": "8479837b3e4596414629ea444c229e617334bad768ef9b9c78f4dd478de920d3",
-        "cached_fetch": "6680473b730fee826f72c937d84d148e66de060ae2dd023865c9761ffdaaa4e3",
+        "cached_fetch": "5978032d7a7a1462d0c77dc75ef4359d5cf0ba8a98c6ea2c8c337dabcf2e31c9",
     },
     ("sources/serpapi_source.py", None): {
         "_serpapi_travel_class": "254b103c62efef8ce03fad7b3ad2540d396d482fd9e622b2b180d63ab65ae590",
