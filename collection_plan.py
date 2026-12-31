@@ -334,7 +334,7 @@ class CollectionPlan:
             # 同一请求只要被主日期或篮子消费，就不能被弹性日期降成只读。
             existing.panel_only = existing.panel_only and candidate.panel_only
             existing.persist = existing.persist or candidate.persist
-            existing.ttl_seconds = max(existing.ttl_seconds, candidate.ttl_seconds)
+            existing.ttl_seconds = min(existing.ttl_seconds, candidate.ttl_seconds)
             if existing.conditional and not candidate.conditional:
                 existing.conditional = None
             existing.group = existing.group or candidate.group

@@ -10,6 +10,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+import request_cache as _request_cache_mod
 from flight_combo_utils import normalize_combo
 from log_utils import safe_log
 from serpapi_credentials import serpapi_key_available
@@ -84,6 +85,23 @@ class DuplicateRequestOutcome(ValueError):
 
 class InvalidRequestOutcomeStatus(ValueError):
     """Raised when replay receives a non-terminal request outcome."""
+
+
+def _cache_reuse_label(collected_at, existing_label=None) -> str:
+    if collected_at:
+        try:
+            parsed = datetime.fromisoformat(str(collected_at).strip().replace("Z", "+00:00"))
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(timezone(timedelta(hours=8)))
+            return f"缓存复用{parsed.strftime('%H:%M')}"
+        except (ValueError, OverflowError):
+            pass
+    if isinstance(existing_label, str):
+        if existing_label.startswith("实时采集"):
+            return "缓存复用" + existing_label.removeprefix("实时采集")
+        if existing_label.startswith("缓存复用"):
+            return existing_label
+    return "缓存复用"
 
 
 def _aggregator_replay_cache_status(outcome) -> str:
@@ -943,11 +961,13 @@ class FlightAggregator:
                     f"date={request_key[3]} cabin={request_key[5]}"
                 )
             outcome_reads += 1
-            result = copy.deepcopy(outcome.result)
             replay_status = _aggregator_replay_cache_status(outcome)
             if include_cache_status:
-                return result, replay_status
-            return result
+                return (
+                    outcome.result, replay_status, getattr(outcome, "reuse_kind", None),
+                    str(getattr(outcome, "execution_status", "") or "") == "success",
+                )
+            return copy.deepcopy(outcome.result)
 
         try:
             return self._collect_with_resolver(
@@ -988,6 +1008,7 @@ class FlightAggregator:
             ttl_seconds=15 * 60,
             force_fresh=force_fresh,
             include_cache_status=include_cache_status,
+            include_cache_details=include_cache_status,
             request_reason=request_reason,
             **({"panel_only": panel_only} if panel_only is not None else {}),
         )
@@ -1058,14 +1079,33 @@ class FlightAggregator:
                         cabin_class,
                         include_cache_status=True,
                     )
-                    if (
-                        isinstance(cached_response, tuple)
-                        and len(cached_response) == 2
-                    ):
+                    reuse_kind = None
+                    from_live_outcome = False
+                    if isinstance(cached_response, tuple) and len(cached_response) == 4:
+                        result, request_cache_status, reuse_kind, from_live_outcome = cached_response
+                    elif isinstance(cached_response, tuple) and len(cached_response) == 3:
+                        result, request_cache_status, reuse_kind = cached_response
+                    elif isinstance(cached_response, tuple) and len(cached_response) == 2:
                         result, request_cache_status = cached_response
                     else:
                         result = cached_response
                         request_cache_status = "unknown"
+                    if isinstance(result, dict):
+                        result = copy.deepcopy(result)
+                    # 本轮池也可能装入了跨轮旧报价，只有本轮实际发出请求才保留实采标记。
+                    request_key = cache_key(source, origin, dest, date_str, passengers, cabin_class)
+                    fetched_live_this_round = bool(
+                        _request_cache_mod._current_stats_round_id
+                        and request_key in _request_cache_mod._actual_request_keys_this_round
+                    )
+                    raw_state = str(result.get("collection_state") or "").strip().lower()
+                    is_cache_reuse = reuse_kind in {"persistent_cache", "internal_source_cache"} or (
+                        request_cache_status == "cache" and not fetched_live_this_round and (
+                            (reuse_kind == "in_round_cache"
+                             and raw_state not in {"panel_reused", "panel_missing", "quota_protected"})
+                            or (reuse_kind is None and not from_live_outcome and raw_state in {"fresh", "realtime"})
+                        )
+                    )
                     request_cache_statuses.append(request_cache_status)
                     collection_state = str(
                         result.get("collection_state")
@@ -1086,6 +1126,10 @@ class FlightAggregator:
                         (f["collected_at"] for f in raw_flights if isinstance(f, dict) and f.get("collected_at")),
                         default=None,
                     )
+                    if is_cache_reuse:
+                        collection_state = "cache_reused"
+                        result["collection_state"] = collection_state
+                        result["collection_label"] = _cache_reuse_label(source_collected_at, result.get("collection_label"))
                     if (not source_collected_at and collection_state == "fresh"
                             and request_cache_status not in {"cache", "panel", "round_empty"}
                             and source_status in {"success", "empty"}):
@@ -1109,6 +1153,8 @@ class FlightAggregator:
                     unit.update(source=str(source_name).lower(), origin_airport=origin, dest_airport=dest,
                                 depart_date=date_str, cabin_class=cabin_class, source_status=source_status,
                                 role=source_role, weight=source_weight)
+                    if is_cache_reuse:
+                        unit["collection_label"] = result["collection_label"]
                     fetch_evidence_units.append(unit)
                     if source_status:
                         source_statuses.append(source_status)
@@ -1163,6 +1209,9 @@ class FlightAggregator:
                         continue
 
                     for flight in flights:
+                        if is_cache_reuse:
+                            flight["collection_state"] = collection_state
+                            flight["collection_label"] = result["collection_label"]
                         flight["collected_at"] = (
                             flight.get("collected_at")
                             or source_collected_at

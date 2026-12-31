@@ -68,14 +68,14 @@ ON collection_cells (
 );
 """
 PROTECTED = {
-    "collection_plan.py": (40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"),
+    "collection_plan.py": (40824, "8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e"),
     "request_cache.py": (54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"),
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "research_cohort.py": (26878, "0becbaf2d12d9775d379240fc5f7782dd6356b01e165a45349da4a8190ecd801"),
     "basket_collect.py": (40997, "9cf7a3b99e75cae4d6dc7438ef59fb4fe2592b51c2ec1b32d73cd9d56539a231"),
     "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
     "form_structure.py": (56268, "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59"),
-    "tests/test_r63_form_validation_and_quick_update_contracts.py": (38260, "228ffb767ae8009ae2347e86224ca97c93ac91e28bdba8f438273f10bfc89003"),
+    "tests/test_r63_form_validation_and_quick_update_contracts.py": (38983, "dc3dd874acc70e0a59fffce6361e767020c5f67f7dd34195a422ab8419eadac8"),
 }
 DAY = date(2026, 8, 26)
 SH = timezone(timedelta(hours=8))

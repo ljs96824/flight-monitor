@@ -414,6 +414,18 @@ class TestTrack4Guards(unittest.TestCase):
     def test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact(self):
         def handoff_source(path):
             src = (ROOT / path).read_text(encoding="utf-8")
+            # Replay historical source bytes before the R97 TTL and cache-label handoff.
+            if path.startswith(tuple(f"tests/test_r{n}_" for n in (41, 51, 52, 53, 54, 55))):
+                src = src.replace(
+                    '40824, "8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e"',
+                    '40824, "855215c759e4d93145ef0f82dd6d4895faeedc3bd50e3806920c5aa85c897f82"',
+                    1,
+                )
+                src = src.replace(
+                    '68214, "3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad"',
+                    '65083, "01fcf0d1d10b125f16ed635b86e4fc2cdec4e6a92e53463b15878e68083bce82"',
+                    1,
+                )
             # Replay pre-R80 handoffs with the original verify_fare_rules digest.
             if path.startswith(tuple(f"tests/test_r{n}_" for n in range(50, 56))):
                 src = src.replace(
