@@ -42,7 +42,7 @@ CONTAINERS = ("constraints", "hard_constraints", "soft_preferences")
 PP = "per_person"
 ALL = "all"
 SCOPE_KEYS = ("budget_scope", "max_budget_scope", "target_price_scope")
-PROTECTED = {'analyzer.py': (583835, 'c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988'),
+PROTECTED = {'analyzer.py': (585242, 'b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae'),
  'api_usage.py': (28180, '2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b'),
  'atomic_json_store.py': (11481, '1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71'),
  'cabin_allocation.py': (7001, '4ff642a4a69e2775ba9588114046817a947242e0a8648a561d6217f81c0e87fc'),

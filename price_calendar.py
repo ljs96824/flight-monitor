@@ -269,8 +269,71 @@ class _SkippedCalendarFlights(list):
         self.collection_state = collection_state
 
 
+class _CalendarFlights(list):
+    """Keep the fetch provenance alongside the flights, not inside the saved quote."""
+
+    def __init__(self, flights, *, is_reused: bool, observation_times: tuple):
+        super().__init__(flights)
+        self.is_reused = is_reused
+        self.observation_times = observation_times
+
+
+def _calendar_observation_time(flights, cheapest, current_sh: datetime) -> datetime:
+    from datetime import timezone
+    import request_cache
+
+    state = str(cheapest.get("collection_state") or "").strip().lower()
+    if not getattr(flights, "is_reused", state in {"cache_reused", "panel_reused"}):
+        return current_sh
+
+    # A cache envelope can be newer than the observation it contains.
+    candidates = (cheapest.get("collected_at"), cheapest.get("observed_at_utc"),
+                  *getattr(flights, "observation_times", ()))
+    observed = current_sh
+    local_tz = None
+    for value in candidates:
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                # Naive timestamps use request_cache's wall clock, including on UTC runners.
+                if local_tz is None:
+                    clock = request_cache.datetime
+                    offset = clock.now().replace(tzinfo=timezone.utc) - clock.now(timezone.utc)
+                    local_tz = timezone(timedelta(minutes=round(offset.total_seconds() / 60)))
+                candidate = parsed.replace(tzinfo=local_tz).astimezone(SHANGHAI_TZ)
+                if candidate > current_sh:
+                    candidate = parsed.replace(tzinfo=SHANGHAI_TZ)
+            else:
+                candidate = parsed.astimezone(SHANGHAI_TZ)
+        except (ValueError, OverflowError):
+            continue
+        if candidate <= current_sh:
+            observed = min(observed, candidate)
+    return observed
+
+
 def _source_fetch(source, origin: str, dest: str, date_str: str, cabin_class: str, passengers=None, ttl_seconds: int = 6 * 60 * 60):
-    result = cached_fetch(source, origin, dest, date_str, passengers, cabin_class, ttl_seconds=ttl_seconds)
+    import inspect
+    import request_cache
+
+    args = (source, origin, dest, date_str, passengers, cabin_class)
+    options = {"ttl_seconds": ttl_seconds}
+    try:
+        parameters = inspect.signature(cached_fetch).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    if "include_cache_details" in parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+    ):
+        options["include_cache_details"] = True
+    result = cached_fetch(*args, **options)
+    cache_status = reuse_kind = None
+    if isinstance(result, tuple) and len(result) in (2, 3):
+        result, cache_status, *details = result
+        reuse_kind = details[0] if details else None
+    source_status = collection_state = ""
     if isinstance(result, dict):
         source_status = str(result.get("source_status") or "").strip().lower()
         collection_state = str(result.get("collection_state") or "").strip().lower()
@@ -289,8 +352,31 @@ def _source_fetch(source, origin: str, dest: str, date_str: str, cabin_class: st
                 str(result.get("error_type") or source_status or "SourceError"),
                 str(result.get("error") or result.get("reason") or source_status),
             )
-        return result.get("flights") or []
-    return result or []
+    payload = result if isinstance(result, dict) else {}
+    flights = payload.get("flights") if isinstance(result, dict) else result
+    try:
+        key = request_cache.cache_key(*args)
+        entry = request_cache._request_cache.get(key) or {}
+    except (AttributeError, TypeError, ValueError):
+        key, entry = None, {}
+    # An in-round hit can replay either a fresh supplier request or an older cache hit.
+    is_live_fetch = (
+        source_status != "cache"
+        and collection_state not in {"cache_reused", "panel_reused"}
+        and (
+            (cache_status in {None, "fresh"} and reuse_kind is None)
+            or (
+                reuse_kind == "in_round_cache"
+                and key in request_cache._actual_request_keys_this_round
+                and str(entry.get("cache_status") or "fresh").strip().lower() == "fresh"
+            )
+        )
+    )
+    return _CalendarFlights(
+        flights or [],
+        is_reused=not is_live_fetch,
+        observation_times=(payload.get("collected_at"), payload.get("observed_at_utc"), entry.get("fetched_at")),
+    )
 
 
 def _valid_price(value) -> bool:
@@ -417,21 +503,26 @@ def update_calendar(
                 or getattr(source, "name", None)
                 or type(source).__name__
             )
+            current_sh = (current.replace(tzinfo=SHANGHAI_TZ) if current.tzinfo is None
+                          else current.astimezone(SHANGHAI_TZ))
+            observed_dt = _calendar_observation_time(flights, cheapest, current_sh)
+            observed_iso = now_iso(observed_dt)
+            stale_after = (observed_dt + timedelta(hours=max(0, int(cache_hours)))).isoformat(timespec="seconds")
+            deadline_dt = _parse_timestamp(stale_after)
+            record_status = "stale" if deadline_dt is not None and current_sh >= deadline_dt else "success"
             dates[date_str] = {
-                "status": "success",
+                "status": record_status,
                 "min_price": float(cheapest.get("price")),
                 "airline": cheapest.get("airline") or cheapest.get("airline_code") or cheapest.get("airline_name"),
                 "flight_no": cheapest.get("flight_no") or cheapest.get("flight_combo"),
                 "count": len(priced),
                 "sources": source_names,
                 "last_attempt_at": attempt_at,
-                "last_success_at": attempt_at,
+                "last_success_at": observed_iso,
                 "error_type": None,
-                "stale_after": (
-                    current + timedelta(hours=max(0, int(cache_hours)))
-                ).isoformat(timespec="seconds"),
+                "stale_after": stale_after,
                 "round_id": round_id,
-                "updated_at": attempt_at,
+                "updated_at": observed_iso,
             }
         else:
             empty = dict(previous)

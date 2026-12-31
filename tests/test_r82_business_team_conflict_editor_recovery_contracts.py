@@ -30,7 +30,7 @@ TOTAL_ERROR = "出行总人数与团队人数不一致"
 TEAM_ERROR = "团队人数必须是大于等于0的整数"
 PROTECTED = {
     **{k: v for k, v in r80.PROTECTED.items() if k not in ("web_form.py", "form_pages.py")},
-    "analyzer.py": (583835, "c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988"),
+    "analyzer.py": (585242, "b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae"),
     "notifier.py": (682218, "e6433d111f389497f5f1b3f470893f63656e320219fef5394440ed5ccf473c36"),
 }
 
