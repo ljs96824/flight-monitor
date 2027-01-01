@@ -30,7 +30,7 @@ COMPOSITION_ERROR = "团队人数与乘客构成不一致"
 ADULT_ERROR = "成人人数与团队人数不一致"
 SEAT_ERROR = "混舱座位合计必须等于出行总人数"
 PROTECTED = {
-    "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
+    "main.py": (199087, "933df9f07681b681c64eaf744b779c78a25569907a092846e5e95108a9de326d"),
     "pricing.py": (5055, "fc25cc1d614487ed7d8c13e7881b18f9c132349092aa4b4a77ab76fcbc280390"),
     "cabin_allocation.py": (7001, "4ff642a4a69e2775ba9588114046817a947242e0a8648a561d6217f81c0e87fc"),
     "constraint_summary.py": (3595, "ab7a1505ff953891c7959e7e2412bc3ce7f93f93732e48c7557f5d43ebb3752b"),

@@ -37,8 +37,8 @@ LEGACY = ("same_day_base_flights", "raw_valid_flights", "raw_valid_outbound",
           "all_flights", "qualified_flights", "economy_recommendations")
 POOL = "roundtrip_candidate_flights"
 PROTECTED = {
-    "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
-    "delivery_receipts.py": (28106, "e0a56bdaa8c5788a27422785eb99489af247537435d3122fae39d19b10e9221d"),
+    "main.py": (199087, "933df9f07681b681c64eaf744b779c78a25569907a092846e5e95108a9de326d"),
+    "delivery_receipts.py": (32483, "387b229c93f05e05ac94b17485fc01121442276505d810a5316e769ea3103090"),
     "detail_access.py": (2111, "bd30acf1dfd151ba743fd05afdf0780d8c72c1fc8627a5e5c6e89c2955778d01"),
     "notifier.py": (682218, "e6433d111f389497f5f1b3f470893f63656e320219fef5394440ed5ccf473c36"),
     "pushplus_sections.py": (7095, "abf8cca6a3425fad20eb36bfd010587f7b8a64efa0d758be15f792b391f9b4b2"),

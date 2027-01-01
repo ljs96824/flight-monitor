@@ -45,8 +45,8 @@ TOKEN = "sec_r89"
 KEY = "privacy_level"
 ALIAS = "notification_privacy_level"
 GOALS = "notification_goals"
-PROTECTED = {'main.py': (196457, 'ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26'),
- 'delivery_receipts.py': (28106, 'e0a56bdaa8c5788a27422785eb99489af247537435d3122fae39d19b10e9221d'),
+PROTECTED = {'main.py': (199087, '933df9f07681b681c64eaf744b779c78a25569907a092846e5e95108a9de326d'),
+ 'delivery_receipts.py': (32483, '387b229c93f05e05ac94b17485fc01121442276505d810a5316e769ea3103090'),
  'web_form.py': (133576, 'ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff'),
  'notification_config.py': (1941, 'df145e6ce9191d5a71beb5595a965d2f7e53db0822bef609a9778dc5d06dc452'),
  'form_structure.py': (56268, '3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59'),

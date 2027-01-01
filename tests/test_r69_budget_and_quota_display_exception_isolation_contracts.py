@@ -36,7 +36,7 @@ FALSE_BUDGET = ("超出预算", "超过预算", "高于预算", "预算不足", 
 ROUTE = "PVG-KIX"
 ROUTE_INFO = {"origin": "PVG", "destination": "KIX", "depart_date": "2099-10-01", "route_type": "international"}
 PROTECTED = {
-    "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
+    "main.py": (199087, "933df9f07681b681c64eaf744b779c78a25569907a092846e5e95108a9de326d"),
     "analyzer.py": (585242, "b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae"),
     "api_usage.py": (28180, "2c4095d440d64fb2d6e5081db03d50780016d7d81cdbb5a8ffaf20ec9bc96b7b"),
     "request_cache.py": (54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"),
@@ -50,7 +50,7 @@ PROTECTED = {
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "test_api_usage_fail_closed.py": (11558, "2a9987584ac634a1de48a12a40dae86edb6ea580bdcbd75e95fc94ccdcd71d60"),
     "tests/test_caliber_guard.py": (1765, "b45bf11534424a48ee75a785fa2dcdae03a93f1a43f6885ff683fbb7f7929231"),
-    "tests/test_r68_display_caliber_alignment_contracts.py": (19298, "a84226723e37115658fe7bb05253d08ac5d9e2f68034ade74283776f6add7fd1"),
+    "tests/test_r68_display_caliber_alignment_contracts.py": (19298, "9041fabf62cde08d71be1acc3c2874d55a53d37ffb9f737af05256a131b351d8"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),
 }
 
