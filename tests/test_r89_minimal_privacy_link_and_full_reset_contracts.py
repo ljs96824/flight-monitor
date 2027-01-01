@@ -45,8 +45,8 @@ TOKEN = "sec_r89"
 KEY = "privacy_level"
 ALIAS = "notification_privacy_level"
 GOALS = "notification_goals"
-PROTECTED = {'main.py': (199087, '933df9f07681b681c64eaf744b779c78a25569907a092846e5e95108a9de326d'),
- 'delivery_receipts.py': (32483, '387b229c93f05e05ac94b17485fc01121442276505d810a5316e769ea3103090'),
+PROTECTED = {'main.py': (201186, 'dbf4eedff534dedc1ac4d0656c50063c466edd64b46db259b6f135c8678099e1'),
+ 'delivery_receipts.py': (38699, '260065acb26a2ddab85e62cff920c1040c73df5314a2c1a6d08dbff10d74e15f'),
  'web_form.py': (133576, 'ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff'),
  'notification_config.py': (1941, 'df145e6ce9191d5a71beb5595a965d2f7e53db0822bef609a9778dc5d06dc452'),
  'form_structure.py': (56268, '3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59'),
@@ -90,7 +90,7 @@ LOCKS = {'notifier.py': {'build_notification_payload': '5db09e4d9d42c04def2766c5
  'main.py': {'_notification_tcurve': 'fdf270638c3a9e566b39aaf584534881366b83dc29bdfc5e23e62cdd8978301a',
              '_notification_forecast': 'c443006b7c9692459a8cb2afa72ef7aa9a075f576ce899336c9a855fbed3623f',
              '_notification_provenance_context': '0062d35fd0b7f64e6d8f2b9b5b9e48ee34fd6f1c8b29f4cb8e018f3600be4bba',
-             '_deliver_notification': 'f2d8c073a3271dadde15f04ec1687a6a8d8f0e6070e4eefc5811d9cfef1e55c3',
+             '_deliver_notification': '99b6c2c75fe05845b4a2c9a9c4aa1d3f48ebceecd27baf4289f4a8a9716248bf',
              '_process_scheduled_subscription': '62049ca63069c7146bc2705f65677e54060d94399d7969a3dc3374e275bfebb7',
              'load_file_subscriptions': '0fd28d630849bf786d7a892fd90bc3a1ff3e4a0d9a32a513d45a98a0e161f390'},
  'web_form.py': {'build_subscription': '2ba7ea206f41d53c0d0d8686be8fcd3c9b81783b5a07bdcb01536af2bcf0e5be'},

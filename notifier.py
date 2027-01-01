@@ -15617,51 +15617,63 @@ def render_detail_html(payload: dict) -> str:
     return "".join(cards)
 
 
-def persist_notification_payload(payload: dict) -> None:
+def persist_notification_payload(payload: dict) -> bool:
     """Persist latest push price/snapshot after a channel has accepted the message."""
     payload = payload or {}
     if ((payload.get("source_degradation") or {}).get("airport_coverage_incomplete")
             or _data_incomplete_state(payload) or _covered_empty_state(payload)):
-        return
+        return False
     snapshot = payload.get("snapshot") or {}
     route = snapshot.get("route")
     depart_date = snapshot.get("depart_date")
     if not route or not depart_date:
-        return
+        return False
     now = datetime.now().isoformat(timespec="seconds")
     subscription_id = _first_nonempty_identity(
         snapshot.get("subscription_id"),
         payload.get("subscription_id"),
     )
-    save_last_push_price(
-        route,
-        depart_date,
-        snapshot.get("return_date"),
-        payload.get("current_price"),
-        payload.get("push_type"),
-        now,
-        subscription_id=subscription_id,
-    )
-    save_push_snapshot(
-        route,
-        depart_date,
-        snapshot.get("return_date"),
-        payload.get("current_price"),
-        payload.get("confidence"),
-        snapshot.get("channels") or [],
-        snapshot.get("fare_status") or "",
-        payload.get("push_type"),
-        now,
-        constraint_fingerprint=snapshot.get("constraint_fingerprint"),
-        constraint_sample_n=snapshot.get("constraint_sample_n"),
-        subscription_id=subscription_id,
-    )
+    raw_price = payload.get("current_price")
+    price_written = False
+    if raw_price is not None and not isinstance(raw_price, bool):
+        try:
+            amount = float(raw_price)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        else:
+            price_written = math.isfinite(amount) and amount > 0
+    snapshot_written = raw_price is None or price_written
+    if price_written:
+        save_last_push_price(
+            route,
+            depart_date,
+            snapshot.get("return_date"),
+            raw_price,
+            payload.get("push_type"),
+            now,
+            subscription_id=subscription_id,
+        )
+    if snapshot_written:
+        save_push_snapshot(
+            route,
+            depart_date,
+            snapshot.get("return_date"),
+            raw_price,
+            payload.get("confidence"),
+            snapshot.get("channels") or [],
+            snapshot.get("fare_status") or "",
+            payload.get("push_type"),
+            now,
+            constraint_fingerprint=snapshot.get("constraint_fingerprint"),
+            constraint_sample_n=snapshot.get("constraint_sample_n"),
+            subscription_id=subscription_id,
+        )
     tracking_options = {}
     if payload.get("processing_phase") == "return_only":
         from plan_tracker import DEFAULT_DATA_DIR
 
         tracking_options["data_dir"] = DEFAULT_DATA_DIR / "return_only"
-    save_pushed_plans(
+    saved_plans = save_pushed_plans(
         _first_nonempty_identity(
             payload.get("snapshot", {}).get("subscription_id"),
             payload.get("subscription_id"),
@@ -15671,6 +15683,7 @@ def persist_notification_payload(payload: dict) -> None:
         payload.get("recommended_plans") or [],
         **tracking_options,
     )
+    return bool(price_written or snapshot_written or saved_plans)
 
 
 class LegacyNotificationRendererUnavailable(RuntimeError):

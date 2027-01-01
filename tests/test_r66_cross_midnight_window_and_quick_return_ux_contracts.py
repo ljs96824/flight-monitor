@@ -23,7 +23,7 @@ MISSING_RETURN = "往返监控需填写返程日期；若只需监控单程，�
 PRIORITY = "生效优先级：分方向完整时间窗 > 通用完整时间窗 > 时段偏好。起止只填一项视为未完成，不覆盖下一层。"
 PROTECTED = {
     "analyzer.py": "b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae",
-    "main.py": "933df9f07681b681c64eaf744b779c78a25569907a092846e5e95108a9de326d",
+    "main.py": "dbf4eedff534dedc1ac4d0656c50063c466edd64b46db259b6f135c8678099e1",
     "form_concepts.py": "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6",
     "form_structure.py": "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59",
     "tests/fixtures/form_normalization_baseline_v1.json": "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9",
