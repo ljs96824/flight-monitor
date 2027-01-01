@@ -128,7 +128,22 @@ def _aggregator_replay_cache_status(outcome) -> str:
 
 
 def _redact_api_key(text: str) -> str:
-    return text.split("api_key=")[0] + "api_key=***" if "api_key=" in text else text
+    text = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer ***", text)
+    return re.sub(
+        r"(?i)\b(api_key|access_token|duffel_token|token|authorization|key)\s*=\s*[^\s,;&]+",
+        r"\1=***", text,
+    )
+
+
+def _enrichment_status(cabin_statuses):
+    states = set(cabin_statuses.values())
+    if "success" in states:
+        return "部分成功（仅用于行李退改信息）" if "failed" in states else "成功（仅用于行李退改信息）"
+    if "failed" in states or not states:
+        return "失败（行李退改信息不可用）"
+    if "empty" in states:
+        return "empty"
+    return "not_configured" if "not_configured" in states else "skipped"
 
 
 def _source_names(value: str | None) -> list[str]:
@@ -1409,34 +1424,60 @@ class FlightAggregator:
             if not applicable_cabins:
                 continue
             enrichment_count = 0
-            enrichment_succeeded = False
             cabin_counts = {}
+            cabin_statuses = {}
+            invalid_offer_count = 0
 
             for cabin_class in applicable_cabins:
+                cabin_counts[cabin_class] = 0
                 try:
                     result = resolve_source_result(
                         source,
                         cabin_class,
                         include_cache_status=False,
                     )
-                    enrichment_flights = result.get("flights", []) or []
-                    enrichment_count += len(enrichment_flights)
-                    cabin_counts[cabin_class] = len(enrichment_flights)
-                    enrichment_succeeded = True
-                    safe_log(
-                        f"[{source_name}] {cabin_class} 成功，返回 "
-                        f"{len(enrichment_flights)} 个行李退改候选"
-                    )
+                    if not isinstance(result, dict):
+                        raise ValueError("富化源响应不是字典")
+                    status = str(result.get("source_status") or "").strip().lower()
+                    invalid_offer_count += int(result.get("invalid_offer_count") or 0)
+                    if status == "not_configured" or status.startswith("skipped"):
+                        cabin_statuses[cabin_class] = "not_configured" if status == "not_configured" else "skipped"
+                        safe_log(f"[{source_name}] {cabin_class} skipped: {status}")
+                        continue
+                    if _source_status_is_failure(status) or result.get("error"):
+                        cabin_statuses[cabin_class] = "failed"
+                        error = _redact_api_key(_source_result_error(result))
+                        entry = {"source": source_name, "cabin_class": cabin_class, "error": error}
+                        for key in ("error_type", "errno", "path", "retry_count"):
+                            if result.get(key) is not None:
+                                entry[key] = result[key]
+                        source_errors.append(entry)
+                        safe_log(f"[{source_name}] {cabin_class} 失败：{error}")
+                        continue
 
+                    enrichment_flights = [f for f in result.get("flights") or [] if isinstance(f, dict)]
+                    if not enrichment_flights:
+                        cabin_statuses[cabin_class] = "empty"
+                        safe_log(f"[{source_name}] {cabin_class} 空结果，返回 0 个行李退改候选")
+                        continue
+
+                    # Publish only complete cabins, never a half-indexed failed result.
+                    cabin_data = {}
                     for flight in enrichment_flights:
                         flight["cabin_class"] = flight.get("cabin_class") or cabin_class
                         combo = _flight_key(flight)
                         if combo and flight.get("extra"):
-                            enrichment_data[combo] = (flight["extra"], source_name)
+                            cabin_data[combo] = (flight["extra"], source_name)
+                    enrichment_data.update(cabin_data)
+                    enrichment_count += len(enrichment_flights)
+                    cabin_counts[cabin_class] = len(enrichment_flights)
+                    cabin_statuses[cabin_class] = "success"
+                    safe_log(f"[{source_name}] {cabin_class} 成功，返回 {len(enrichment_flights)} 个行李退改候选")
 
                 except (MissingRequestOutcome, InvalidRequestOutcomeStatus):
                     raise
                 except Exception as exc:
+                    cabin_statuses[cabin_class] = "failed"
                     error = _redact_api_key(str(exc))
                     source_errors.append(
                         {"source": source_name, "cabin_class": cabin_class, "error": error}
@@ -1446,11 +1487,9 @@ class FlightAggregator:
             source_stats[source_name] = {
                 "count": enrichment_count,
                 "cabin_counts": cabin_counts,
-                "status": (
-                    "成功（仅用于行李退改信息）"
-                    if enrichment_succeeded
-                    else "失败（行李退改信息不可用）"
-                ),
+                "cabin_statuses": cabin_statuses,
+                "invalid_offer_count": invalid_offer_count,
+                "status": _enrichment_status(cabin_statuses),
                 "role": "enrichment",
                 "weight": 0.0,
                 "route_type": resolved_route_type,

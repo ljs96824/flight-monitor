@@ -70,7 +70,7 @@ PROTECTED = {
     "tests/fixtures/form_normalization_baseline_v1.json": (180179, "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "notifier.py": (682808, "f34221e0146620cb762110597ba7a294a266c74c83eb1ae4b5b70d4b6bcb8717"),
-    "sources/duffel_source.py": (15317, "9a3504bbd74012a6c67cd1dfdba9a618177f5a0766c9f1813b1bfed08f8a6ac8"),
+    "sources/duffel_source.py": (20048, "e30a344f7198630ce837ec71de2545720cd11e8b7128ade728c5a875019745ff"),
     "collection_ledger.py": (22067, "2a09cc450aac2205e1963c83d93446f4570b2a0dde76dd9508dbf63b496de99e"),
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "tests/test_calendar_timestamp_evidence.py": (16520, "99e8b9d97586f89f9a68bfbb5daaa460fbbd4f6e8be0e09de5b95fd090032dfb"),

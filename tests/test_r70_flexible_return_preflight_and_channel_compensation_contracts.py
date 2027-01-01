@@ -63,7 +63,7 @@ PROTECTED = {
     "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "tests/test_r48_email_fault_isolation_contracts.py": (11678, "09b58e93ec5989f977ae52aa4808baf653ec21e46f4e08bf6bf320c228453ca1"),
-    "tests/test_r55_cli_exit_and_telemetry_isolation_contracts.py": (25821, "29a2958269c5940d60f8ae26b1cbae7ce4df5bf25d3b9ee5069bbe2534d75461"),
+    "tests/test_r55_cli_exit_and_telemetry_isolation_contracts.py": (25821, "b1db828800ef9f6462d30a208ace885a56633b6193b021f8168b55f57d62b964"),
     "test_expired_subscription_guard.py": (7794, "7a0c7544045ce95a76c0e2b61d0db7a5c46cfa82f07b072cf785020626fa22a0"),
     "tests/test_return_phase_processing.py": (36453, "20528d1b188a944d9554647c63be6be09bc57d022af55c72cdfb61c57448901a"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),

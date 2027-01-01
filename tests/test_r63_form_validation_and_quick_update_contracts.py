@@ -422,7 +422,7 @@ class TestTrack4Guards(unittest.TestCase):
                     1,
                 )
                 src = src.replace(
-                    '68214, "3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad"',
+                    '70588, "f1620e556c8103cb55f39f08f6c4cb3fb8663910d319f8ad81f0e17332c3841e"',
                     '65083, "01fcf0d1d10b125f16ed635b86e4fc2cdec4e6a92e53463b15878e68083bce82"',
                     1,
                 )
