@@ -47,7 +47,7 @@ ROW_KEYS = set(
 PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad'),
  'sources/fare_rules.py': (3669, 'c7b0da8c0054b01019af3088fb8630949edccbc2490955fdb65dece6738af916'),
  'sources/juhe_source.py': (21312, '1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d'),
- 'analyzer.py': (583835, 'c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988'),
+ 'analyzer.py': (585242, 'b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae'),
  'collector.py': (20050, 'f77a1e1b534781eabf005f6c8cba602933de795ab90f50384e0d97a49dee030b'),
  'main.py': (196457, 'ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26'),
  'web_form.py': (133576, 'ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff'),

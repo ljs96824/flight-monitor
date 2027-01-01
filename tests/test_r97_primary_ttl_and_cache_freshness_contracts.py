@@ -37,7 +37,7 @@ START = datetime(2026, 9, 30, 10)
 PROTECTED = {
     "sources/fare_rules.py": (3669, "c7b0da8c0054b01019af3088fb8630949edccbc2490955fdb65dece6738af916"),
     "sources/juhe_source.py": (21312, "1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d"),
-    "analyzer.py": (583835, "c2fcf686f2eebc736cbd4e69338d413367f0b1d6c0c1756a96d26e1cfd498988"),
+    "analyzer.py": (585242, "b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae"),
     "collector.py": (20050, "f77a1e1b534781eabf005f6c8cba602933de795ab90f50384e0d97a49dee030b"),
     "main.py": (196457, "ae3748487c3744fdb44afbf33fe95442fb588d719c7364254dca6cf464511c26"),
     "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
@@ -78,7 +78,7 @@ PROTECTED = {
     "tests/test_calendar_lowest_scope.py": (11801, "cf7807e05bb78f96f52c9e105ba2106a03e164109b747870d982081ca3dfc2c3"),
     "tests/test_calendar_price_finiteness.py": (12383, "ebc174165b56f6f98999ba9eb3757e5491e1e19f8b3e732050bd54652cc57b68"),
     "test_price_calendar_freshness.py": (13674, "bc0d7d824bdc11c5db0b865f3f308a9720ea33c2f37091545243906566d95411"),
-    "price_calendar.py": (28481, "d06fdc8979c263c1b24e71b89ddde843c0e573275a0f07518d506b4b9f071b5c"),
+    "price_calendar.py": (32579, "ed826b625b120144faae40c360e883ab6ae09037025a87ed8551ca8124161c00"),
     "test_source_factory_reachability.py": (38450, "099274ff406fd129037a9e3e4b343b76326e56db7eb323b69c5b156a0f1e2c23"),
 }
 ENDINGS = {

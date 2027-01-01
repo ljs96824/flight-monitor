@@ -9210,6 +9210,24 @@ def _has_stale_primary_price(analysis_result: dict) -> bool:
 
 
 def _has_cheaper_nearby_date(analysis_result: dict, current: float | None) -> bool:
+    def excluded(item):
+        return (
+            item.get("eligible_for_recommendation") is False
+            or bool(item.get("historical_reference"))
+            or bool(item.get("today_uncollected"))
+            or item.get("error_type") in ("CalendarInvalidDeadline", "CalendarFutureSuccess")
+            or str(item.get("collection_state") or "").strip().lower() in {"panel_missing", "covered_empty"}
+        )
+
+    def eligible_row(row):
+        if not isinstance(row, dict) or excluded(row):
+            return False
+        status = str(row.get("status") or "").strip().lower()
+        if status and status != "success":
+            return False
+        price = _to_float(row.get("min_price"))
+        return price is not None and math.isfinite(price) and price > 0
+
     calendar = analysis_result.get("price_calendar") or {}
     calendar_rows = calendar.get("rows") or [] if isinstance(calendar, dict) else []
     if calendar_rows:
@@ -9221,15 +9239,18 @@ def _has_cheaper_nearby_date(analysis_result: dict, current: float | None) -> bo
             ),
             None,
         )
-        selected_price = _to_float((selected or {}).get("min_price"))
-        if selected_price is not None:
+        if selected is not None:
+            # A selected calendar row owns the comparison, even when it is unusable.
+            if not eligible_row(selected):
+                return False
+            selected_price = _to_float(selected.get("min_price"))
             return any(
-                (_to_float(row.get("min_price")) or float("inf")) < selected_price
+                _to_float(row.get("min_price")) < selected_price
                 for row in calendar_rows
-                if isinstance(row, dict) and row is not selected
+                if row is not selected and eligible_row(row)
             )
 
-    if current is None:
+    if current is None or not math.isfinite(current) or current <= 0:
         return False
     is_roundtrip = bool(
         analysis_result.get("round_trip")
@@ -9243,6 +9264,15 @@ def _has_cheaper_nearby_date(analysis_result: dict, current: float | None) -> bo
         candidates = nearby
     for item in candidates:
         if isinstance(item, dict):
+            status = str(item.get("status") or "").strip().lower()
+            source_status = str(item.get("source_status") or "").strip().lower()
+            if (
+                excluded(item)
+                or status in {"stale", "skipped", "failed", "empty"}
+                or source_status.startswith(("skipped", "failed"))
+                or source_status == "empty"
+            ):
+                continue
             item_scope = str(item.get("scope") or "").strip().lower()
             has_roundtrip_price = item.get("roundtrip_total") not in (None, "", 0)
             if is_roundtrip and not (has_roundtrip_price or item_scope == "roundtrip"):
@@ -9256,7 +9286,7 @@ def _has_cheaper_nearby_date(analysis_result: dict, current: float | None) -> bo
             if is_roundtrip:
                 continue
             price = _to_float(item)
-        if price and price < current:
+        if price is not None and math.isfinite(price) and 0 < price < current:
             return True
     return False
 
