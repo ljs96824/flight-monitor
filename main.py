@@ -19,7 +19,7 @@ except ModuleNotFoundError:  # Optional: only needed for PythonAnywhere payload 
     httpx = None
 from dotenv import load_dotenv
 from airports import AIRPORTS, location_error_message, resolve_location
-from airlines import resolve_lcc_policy
+from airlines import canonicalize_airline_lcc_policy, resolve_lcc_policy
 
 
 BASE_DIR = Path(__file__).parent
@@ -969,13 +969,36 @@ def _custom_time_preferences(sub: dict, *, hard_first: bool = False) -> dict:
     return result
 
 
-def _normalize_subscription(item: dict) -> dict:
+def _quiet_migrate_subscription(item):
+    """Handle the logged legacy alias on the private copy without muting other threads."""
+    soft = item.get("soft_preferences") or {}
+    hard = item.get("hard_constraints") or {}
+    airlines = (item.get("advanced_rules") or {}).get("airlines") or {}
+    policy = (soft.get("airline_policy") or hard.get("airline_policy")
+              or airlines.get("preference") or item.get("airline_policy"))
+    airline, lcc, migrated = canonicalize_airline_lcc_policy(policy, resolve_lcc_policy(item, "any"))
+    if not migrated:
+        return migrate_old_subscription(item)
+
+    item["soft_preferences"] = dict(soft, airline_policy=airline)
+    result = migrate_old_subscription(item)
+    for section in (result, result["hard_constraints"]):
+        if section.get("airline_policy") == "no_lcc":
+            section["airline_policy"] = airline
+        section["lcc_policy"] = lcc
+    result["constraints"]["lcc_policy"] = lcc
+    advanced = result["advanced_rules"]
+    advanced["airlines"] = dict(advanced.get("airlines") or {}, preference=airline, lcc_policy=lcc)
+    return result
+
+
+def _normalize_subscription(item: dict, *, quiet: bool = False) -> dict:
     from cabin_allocation import find_explicit_cabin_allocation, validate_cabin_allocation
 
     # R18：按原始写法检查列表字段形态，报出的字段位置与订阅文件里的写法一致。
     _check_list_field_shapes(item)
     item = copy.deepcopy(item)
-    item = migrate_old_subscription(item)
+    item = _quiet_migrate_subscription(item) if quiet else migrate_old_subscription(item)
     hard_constraints = dict(item.get("hard_constraints") or {})
     soft_preferences = dict(item.get("soft_preferences") or {})
     basic = dict(item.get("basic") or {})
@@ -985,11 +1008,12 @@ def _normalize_subscription(item: dict) -> dict:
     lcc_policy = resolve_lcc_policy(item)
     if not lcc_policy:
         lcc_policy = "any"
-        safe_log(
-            "[口径迁移] "
-            f"订阅={item.get('name') or item.get('_index') or item.get('index') or '未知'} "
-            "缺少lcc_policy，按any处理"
-        )
+        if not quiet:
+            safe_log(
+                "[口径迁移] "
+                f"订阅={item.get('name') or item.get('_index') or item.get('index') or '未知'} "
+                "缺少lcc_policy，按any处理"
+            )
     passenger_count, passengers = get_total_passengers(item)
     basic["passenger_count"] = passenger_count
     preferences["passenger_count"] = passenger_count
@@ -1015,7 +1039,7 @@ def _normalize_subscription(item: dict) -> dict:
             container["economy_seats"] = allocation_result["economy_seats"]
     notification_goals = normalize_notification_goals(
         item.get("notification_goals"),
-        logger=safe_log,
+        logger=None if quiet else safe_log,
     )
     return_date = item.get("return_date") or hard_constraints.get("return_date")
     same_day_round_trip = bool(
@@ -1571,6 +1595,10 @@ def _snapshot_namespace():
     return f"{Path(storage.DB_PATH).resolve()}|{Path(plan_tracker.DEFAULT_DATA_DIR).resolve()}"
 
 
+def _subscription_delivery_version_for_receipt(sub):
+    return delivery_receipts.subscription_delivery_version(sub, normalizer=_normalize_subscription)
+
+
 def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, aborted=None, error_channel=None) -> None:
     """分渠道记录投递结果：None=本轮未尝试该渠道，False=已尝试但未被受理，True=已被受理。
 
@@ -1606,6 +1634,7 @@ def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, abo
             subscription_label=_subscription_label(sub), route=route, method=method,
             recipient_email=normalize_notification_goals(sub.get("notification_goals"))["email"],
             notification_goals=sub.get("notification_goals"),
+            delivery_version=_subscription_delivery_version_for_receipt(sub),
             pushplus_title=title, email_sent=email_sent, pushplus_sent=pushplus_sent,
             aborted=aborted, error_channel=error_channel,
         )
@@ -1680,6 +1709,15 @@ def _compensation_termination(events, index, channel, current_sub, now_iso):
         return dict(compensation_state="cancelled", reason_code="cancelled_recipient_changed",
                     current_recipient_fingerprint=current)
 
+    if "delivery_version" in event or "delivery_version_error" in event:
+        decision = delivery_receipts.compensation_version_termination(
+            event, _subscription_delivery_version_for_receipt(current_sub),
+        )
+        if decision is not None:
+            if decision.get("version_error") == "event_invalid":
+                delivery_receipts.invalidate_delivery_version(event)
+            return decision
+
     newer = delivery_receipts.newer_event(events, index)
     if newer is not None:
         return dict(compensation_state="superseded", reason_code="superseded_by_newer_event",
@@ -1715,7 +1753,16 @@ def _revalidate_compensation_claim(path, subscriptions_path, claim, summary):
             decision = dict(compensation_state="cancelled", reason_code="cancelled_recheck_unavailable")
         else:
             decision = _compensation_termination(events, index, channel, current, stamp)
-            if isinstance(decision, str):
+            # A replaced receipt stamp is not an ordinary subscription edit.
+            if ("delivery_version_error" in event
+                    or ("delivery_version" in event) != ("delivery_version" in claimed)
+                    or event.get("delivery_version") != claimed.get("delivery_version")):
+                delivery_receipts.invalidate_delivery_version(event)
+                decision = dict(compensation_state="cancelled",
+                                reason_code="cancelled_subscription_version_invalid",
+                                version_error="snapshot_changed", event_delivery_version=None,
+                                current_delivery_version=None)
+            elif isinstance(decision, str):
                 if (event["delivery_payload"] == claimed["delivery_payload"]
                         and event.get("privacy_level") == claimed.get("privacy_level")):
                     return decision

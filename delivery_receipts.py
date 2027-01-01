@@ -13,6 +13,7 @@ from threading import RLock
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
+from airlines import LCC_POLICIES
 from atomic_json_store import (
     JSON_READ_ERRORS,
     JsonStoreReadError,
@@ -226,8 +227,93 @@ def compensation_privacy_termination(event, goals):
     return original
 
 
+_NON_VERSION_TOP_KEYS = frozenset({
+    "id", "subscription_id", "_index", "index", "owner_id", "name", "status", "enabled", "paused",
+    "notification_goals", "goals", "created_at", "updated_at", "last_attempt", "last_failure",
+    "last_decision", "defaults_applied",
+})
+_VERSION_SECTION_KEYS = (
+    "basic", "constraints", "hard_constraints", "preferences", "soft_preferences", "advanced_rules",
+)
+INVALID_DELIVERY_VERSION = object()
+
+
+def _strip_non_version_fields(sub):
+    data = deepcopy({k: v for k, v in sub.items() if k not in _NON_VERSION_TOP_KEYS})
+    for key in _VERSION_SECTION_KEYS:
+        section = data.get(key)
+        if section is None:
+            continue
+        if not isinstance(section, Mapping):
+            raise TypeError("Invalid subscription section")
+        data[key] = section = dict(section)
+        for field in ("defaults_applied", "created_at", "updated_at", "notification_goals", "goals"):
+            section.pop(field, None)
+        if key == "advanced_rules":
+            section.pop("alerts", None)
+    return data
+
+
+def subscription_delivery_version(sub, *, normalizer=None):
+    """None is reserved for absent context or notification-only records, never invalid input."""
+    if sub is None:
+        return None
+    try:
+        if not isinstance(sub, Mapping) or sub.get("validation_status") == "invalid" or sub.get("invalid_reason"):
+            return INVALID_DELIVERY_VERSION
+        data = _strip_non_version_fields(sub)
+        if all(key in _VERSION_SECTION_KEYS and not value for key, value in data.items()):
+            return None
+        if normalizer is None:
+            # Avoid a module cycle and reuse the same migration rules as the CLI.
+            from main import _normalize_subscription as normalizer
+
+        # A second pass materializes defaults inferred from legacy fields on the first.
+        for _ in range(2):
+            normalized = normalizer(data, quiet=True)
+            if (normalized.get("validation_status") == "invalid" or normalized.get("invalid_reason")
+                    or str(normalized.get("lcc_policy") or "any").strip() not in LCC_POLICIES):
+                return INVALID_DELIVERY_VERSION
+            data = _strip_non_version_fields(normalized)
+        canonical = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    except Exception:
+        # A malformed record must neither abort the batch nor authorize a legacy retry.
+        return INVALID_DELIVERY_VERSION
+
+
+def is_valid_delivery_version(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def invalidate_delivery_version(event):
+    # Keep a non-sensitive marker so sibling channels cannot take the legacy path.
+    event.pop("delivery_version", None)
+    if event.get("delivery_version_error") != "invalid_at_creation":
+        event["delivery_version_error"] = "invalid_stamp"
+
+
+def compensation_version_termination(event, current_version, *, current_has_version_fields=True):
+    if "delivery_version" not in event and "delivery_version_error" not in event:
+        return None
+    recorded = event.get("delivery_version")
+    current = current_version if current_has_version_fields and is_valid_delivery_version(current_version) else None
+    invalid = dict(compensation_state="cancelled", reason_code="cancelled_subscription_version_invalid")
+    if "delivery_version_error" in event or not is_valid_delivery_version(recorded):
+        return dict(invalid, version_error="event_invalid",
+                    event_delivery_version=None, current_delivery_version=current)
+    if current is None:
+        return dict(invalid, version_error="current_invalid",
+                    event_delivery_version=recorded, current_delivery_version=None)
+    if current != recorded:
+        return dict(compensation_state="cancelled", reason_code="cancelled_subscription_version_changed",
+                    event_delivery_version=recorded, current_delivery_version=current)
+    return None
+
+
 def new_event(frame, *, subscription_id, subscription_label, route, method, recipient_email,
-              pushplus_title, email_sent, pushplus_sent, aborted, error_channel, notification_goals=None):
+              pushplus_title, email_sent, pushplus_sent, aborted, error_channel, notification_goals=None,
+              delivery_version=None):
     selected = {"email": {"email"}, "both": set(CHANNELS), "page_only": set()}.get(method, {"pushplus"})
     if not selected or not frame:
         return None
@@ -266,6 +352,10 @@ def new_event(frame, *, subscription_id, subscription_label, route, method, reci
         pushplus_title=pushplus_title, snapshot_persisted=False,
         delivery_payload=strip_detail_token_from_payload(frame["delivery_payload"]), channels=channels,
     )
+    if is_valid_delivery_version(delivery_version):
+        event["delivery_version"] = delivery_version
+    elif delivery_version is not None:
+        event["delivery_version_error"] = "invalid_at_creation"
     level = _receipt_privacy_level(event)
     if level is None or (notification_goals is not None and _strict_privacy_level(notification_goals) != level):
         event["privacy_error"] = "invalid_at_creation"
