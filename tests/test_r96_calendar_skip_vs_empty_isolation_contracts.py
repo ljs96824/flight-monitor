@@ -83,10 +83,10 @@ PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231
  'notifier.py': (682808, 'f34221e0146620cb762110597ba7a294a266c74c83eb1ae4b5b70d4b6bcb8717'),
  'sources/duffel_source.py': (15317, '9a3504bbd74012a6c67cd1dfdba9a618177f5a0766c9f1813b1bfed08f8a6ac8'),
  'collection_plan.py': (40824, '8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e'),
- 'collection_ledger.py': (22000, 'd19d8851c8fbdcf0bbdc8716e6a59c34465fe69ab590f7864dc1149fa3625032'),
+ 'collection_ledger.py': (22067, '2a09cc450aac2205e1963c83d93446f4570b2a0dde76dd9508dbf63b496de99e'),
  'observations_store.py': (19506, '64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6'),
  'tests/test_calendar_timestamp_evidence.py': (16520, '99e8b9d97586f89f9a68bfbb5daaa460fbbd4f6e8be0e09de5b95fd090032dfb'),
- 'request_cache.py': (54364, 'ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f'),
+ 'request_cache.py': (57721, 'fe288a274ffab1200beff4bd886fa050ff5a90b5ec4b14ab79e52edb822e4195'),
  'tests/test_calendar_lowest_scope.py': (11801, 'cf7807e05bb78f96f52c9e105ba2106a03e164109b747870d982081ca3dfc2c3'),
  'tests/test_calendar_price_finiteness.py': (12383, 'ebc174165b56f6f98999ba9eb3757e5491e1e19f8b3e732050bd54652cc57b68'),
  'test_price_calendar_freshness.py': (13674, 'bc0d7d824bdc11c5db0b865f3f308a9720ea33c2f37091545243906566d95411')}
@@ -113,7 +113,7 @@ SCOPES = {'price_calendar.py': {'calendar_record_is_eligible': '5e051ea2974d6bad
                        'roundtrip_calendar_rows': '64fd69e00b67d94944158de518076f48c373888d72a84520b66924604432d7c6',
                        'analyze_row_savings': '0c6d6351ac5f6f06729b113f439e004add0ef82c0cbde5031a4a94308362df60'},
  'request_cache.py': {'record_planned_source_skip': 'd466de20ee2623975a0c9b5d87ecfa10694a92c4d13b2534ed6d738b9a831def',
-                      'cached_fetch': 'c4c2affe1de70a7e0d166df8336522db10be99055d7dc6a5d5f9c4b39ab2a38a'},
+                      'cached_fetch': '053481df45d59621ae049419865be7f695893ff924d1cd6410cdab0fd3405618'},
  'collection_plan.py': {'_calendar_dates': 'f8f0a3dd8256c13dc2191badee65c295ad7b0b7840622a13142f6fd0bece8246',
                         'build_collection_plan': 'bbc477ec937db5c1365f801994b0818281278e09a6350d23d113990e7ef08e2c'}}
 

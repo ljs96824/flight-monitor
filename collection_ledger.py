@@ -232,6 +232,8 @@ def _result_counts(result) -> tuple[int, int]:
 def _skip_reason(source_status: str, cache_status: str, explicit: str | None) -> str | None:
     if explicit:
         return explicit
+    if "quota_protection" in source_status:
+        return "quota"
     if "panel_only" in source_status or source_status == "panel_missing":
         return "panel_only"
     if "source_disabled" in source_status:

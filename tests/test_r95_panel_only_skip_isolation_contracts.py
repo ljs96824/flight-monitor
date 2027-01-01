@@ -82,7 +82,7 @@ PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231
  'sources/duffel_source.py': (15317, '9a3504bbd74012a6c67cd1dfdba9a618177f5a0766c9f1813b1bfed08f8a6ac8'),
  'collection_plan.py': (40824, '8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e'),
  'price_calendar.py': (32579, 'ed826b625b120144faae40c360e883ab6ae09037025a87ed8551ca8124161c00'),
- 'collection_ledger.py': (22000, 'd19d8851c8fbdcf0bbdc8716e6a59c34465fe69ab590f7864dc1149fa3625032'),
+ 'collection_ledger.py': (22067, '2a09cc450aac2205e1963c83d93446f4570b2a0dde76dd9508dbf63b496de99e'),
  'observations_store.py': (19506, '64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6'),
  'tests/test_calendar_timestamp_evidence.py': (16520,
                                                '99e8b9d97586f89f9a68bfbb5daaa460fbbd4f6e8be0e09de5b95fd090032dfb')}

@@ -34,7 +34,7 @@ from domestic_fare_rules import AIRCRAFT_NAMES, re_match_aircraft_code
 from filename_utils import sanitize_filename
 from flight_combo_utils import normalize_combo
 from log_utils import append_round_evidence, safe_log
-from quota_policy import MONTHLY, metrics as quota_metrics
+from quota_policy import MONTHLY, metrics as quota_metrics, policy_kind
 import observations_store
 from workload_class import UNKNOWN, normalize_workload_class
 
@@ -281,6 +281,40 @@ def _persist_api_usage_attempt(source_name: str) -> None:
             f"round={_current_stats_round_id or 'unknown'} "
             f"\u6e90={source_name} \u539f\u56e0={exc}"
         )
+
+
+def _monthly_quota_protection_reason(
+    source_name: str, *, action_label: str = "计划", on_retry: bool = False
+) -> str | None:
+    raw_budget = _quota_budgets_for_round.get(source_name)
+    if raw_budget is None or policy_kind(raw_budget) != MONTHLY:
+        return None
+
+    round_mem_actual = int(((_stats.get("by_source") or {}).get(source_name) or {}).get("actual", 0) or 0)
+    day_key = datetime.now(SHANGHAI_TZ).date().isoformat()
+    if _track_usage_for_round:
+        from api_usage import DEFAULT_USAGE_PATH, load_usage_strict, round_actual_counts, usage_snapshot
+
+        try:
+            payload = load_usage_strict(_usage_path_for_round or DEFAULT_USAGE_PATH)
+        except (OSError, RuntimeError, ValueError):
+            # 首次调用仍由 _fetch_source_attempt 负责将台账异常入池。
+            return "月度配额保护(配额台账不可读,禁止重试)" if on_retry else None
+        snapshot = usage_snapshot(payload, day=day_key)
+        quota = quota_metrics(raw_budget, snapshot, source_name, usage_payload=payload, as_of=day_key)
+        persisted_round = int(round_actual_counts(payload, _current_stats_round_id).get(source_name, 0) or 0)
+        # 只补计本轮因写锁等原因未落账的实际调用，避免重复扣减。
+        unpersisted_delta = max(0, round_mem_actual - persisted_round)
+    else:
+        snapshot = {period: {source_name: round_mem_actual} for period in ("today", "month", "cumulative")}
+        quota = quota_metrics(raw_budget, snapshot, source_name, as_of=day_key)
+        unpersisted_delta = 0
+
+    usable_limit = max(0, int(quota["total_limit"]) - int(quota["reserve"]))
+    effective_used = int(quota["used"]) + unpersisted_delta
+    if effective_used + 1 > usable_limit:
+        return f"月度配额保护(本月已用={effective_used},{action_label}=1,可用上限={usable_limit})"
+    return None
 
 
 def _assert_usage_ledger_readable() -> None:
@@ -1081,6 +1115,26 @@ def cached_fetch(
         }
         return returned(copy.deepcopy(skipped_result), "skipped")
 
+    live_quota_reason = _monthly_quota_protection_reason(source_name, action_label="运行期请求", on_retry=False)
+    if live_quota_reason:
+        _record_skip(source_name)
+        skipped_result = {
+            "flights": [],
+            "source": source_name,
+            "raw": {},
+            "source_status": "skipped_quota_protection",
+            "skipped_reason": live_quota_reason,
+            "error": live_quota_reason,
+            "collection_state": "quota_protected",
+            "collection_label": "配额保护跳过",
+        }
+        _store_round_only_result(key, skipped_result, "skipped")
+        safe_log(
+            f"[配额保护] 源={source_name} 航线={key[1]}->{key[2]} 日期={key[3]} "
+            f"舱位={key[5]} 结果=运行期配额保护跳过 原因={live_quota_reason}"
+        )
+        return returned(copy.deepcopy(skipped_result), "skipped")
+
     safe_log(
         f"[API\u8c03\u7528] \u6e90={source_name} \u822a\u7ebf={key[1]}->{key[2]} \u65e5\u671f={key[3]} "
         f"\u4e58\u5ba2={key[4]} \u65f6\u95f4={time.time()}"
@@ -1096,6 +1150,7 @@ def cached_fetch(
         f"\u65e5\u671f={key[3]} \u6e90={source_name} \u7b2c{trigger_count}\u6b21"
     )
     retry_count = 0
+    retry_skipped_reason = None
     try:
         try:
             result = _fetch_source_attempt(
@@ -1108,6 +1163,14 @@ def cached_fetch(
             )
         except OSError as first_error:
             if not _is_retryable_source_io_error(first_error):
+                raise
+            retry_quota_reason = _monthly_quota_protection_reason(source_name, action_label="重试", on_retry=True)
+            if retry_quota_reason:
+                retry_skipped_reason = retry_quota_reason
+                safe_log(
+                    f"[采集重试跳过] 源={source_name} 航线={key[1]}->{key[2]} "
+                    f"日期={key[3]} 原因={retry_quota_reason}"
+                )
                 raise
             retry_count = 1
             first_metadata = _source_exception_metadata(first_error)
@@ -1145,6 +1208,8 @@ def cached_fetch(
             "retry_count": retry_count,
             **_source_exception_metadata(exc),
         }
+        if retry_skipped_reason:
+            result["retry_skipped_reason"] = retry_skipped_reason
         # R30：异常信息可能带着源返回的文本，先清洗再入池与返回(同一轮再取这个键时从池里拿到的也是清洗后的)。
         result = _clean_source_result(result, key)
         _store_round_only_result(key, result, "round_failed")
