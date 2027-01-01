@@ -1599,12 +1599,42 @@ def _subscription_delivery_version_for_receipt(sub):
     return delivery_receipts.subscription_delivery_version(sub, normalizer=_normalize_subscription)
 
 
+def _safe_delivery_print(*args, **kwargs):
+    try:
+        print(*args, **kwargs)
+    except Exception:
+        pass
+
+
 def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, aborted=None, error_channel=None) -> None:
     """分渠道记录投递结果：None=本轮未尝试该渠道，False=已尝试但未被受理，True=已被受理。
 
     发送函数被调用后抛错时，该渠道记 False，并追加 <渠道>_error=异常类型：请求可能已发出，
     对端是否收到无法确认；本轮不重发，返回值规则不变。渲染等发送前步骤抛错时该渠道仍为 None，不追加此字段。
     """
+    frame = delivery_receipts.take_attempt()
+    if method not in (None, "page_only") and frame:
+        try:
+            payload = frame["raw_payload"]
+            title = f"【{payload.get('push_type', '价格提醒')}】{payload.get('route', route)}"
+            if payload.get("phase_label"):
+                title += f" {payload['phase_label']}"
+            event = delivery_receipts.new_event(
+                frame, subscription_id=_subscription_identifier(sub, route),
+                subscription_label=_subscription_label(sub), route=route, method=method,
+                recipient_email=normalize_notification_goals(sub.get("notification_goals"))["email"],
+                notification_goals=sub.get("notification_goals"),
+                delivery_version=_subscription_delivery_version_for_receipt(sub),
+                pushplus_title=title, email_sent=email_sent, pushplus_sent=pushplus_sent,
+                aborted=aborted, error_channel=error_channel,
+            )
+            if event is not None:
+                delivery_receipts.store_event(event, _receipt_path_for_delivery(), namespace=_snapshot_namespace())
+        except Exception as exc:
+            try:
+                safe_log(f"[渠道回执] 记录失败 原因={type(exc).__name__}")
+            except Exception:
+                pass
     try:
         record = {
             "subscription": _subscription_label(sub),
@@ -1620,28 +1650,7 @@ def _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, *, abo
                 record[f"{error_channel}_error"] = aborted
         safe_log_json("[推送渠道] ", record)
     except Exception as exc:
-        print(f"[推送渠道] 记录失败: {type(exc).__name__}")
-    frame = delivery_receipts.take_attempt()
-    if method in (None, "page_only") or not frame:
-        return
-    try:
-        payload = frame["raw_payload"]
-        title = f"【{payload.get('push_type', '价格提醒')}】{payload.get('route', route)}"
-        if payload.get("phase_label"):
-            title += f" {payload['phase_label']}"
-        event = delivery_receipts.new_event(
-            frame, subscription_id=_subscription_identifier(sub, route),
-            subscription_label=_subscription_label(sub), route=route, method=method,
-            recipient_email=normalize_notification_goals(sub.get("notification_goals"))["email"],
-            notification_goals=sub.get("notification_goals"),
-            delivery_version=_subscription_delivery_version_for_receipt(sub),
-            pushplus_title=title, email_sent=email_sent, pushplus_sent=pushplus_sent,
-            aborted=aborted, error_channel=error_channel,
-        )
-        if event is not None:
-            delivery_receipts.store_event(event, _receipt_path_for_delivery(), namespace=_snapshot_namespace())
-    except Exception as exc:
-        safe_log(f"[渠道回执] 记录失败 原因={type(exc).__name__}")
+        _safe_delivery_print(f"[推送渠道] 记录失败: {type(exc).__name__}")
 
 
 def _persist_delivered_payload(payload: dict, route: str) -> bool:
@@ -1650,18 +1659,32 @@ def _persist_delivered_payload(payload: dict, route: str) -> bool:
         namespace = _snapshot_namespace()
         with delivery_receipts.snapshot_transaction():
             if not delivery_receipts.precheck_snapshot_baseline(namespace=namespace):
-                safe_log("[渠道回执] 跳过过期代次或存储目标不符的比较基线")
+                try:
+                    safe_log("[渠道回执] 跳过过期代次或存储目标不符的比较基线")
+                except Exception:
+                    pass
                 return False
-            persist_notification_payload(payload)
+            persisted = persist_notification_payload(payload)
+            # Legacy persistence hooks report success by returning None.
+            actual_persisted = persisted is not False
+            if not actual_persisted:
+                delivery_receipts.mark_snapshot(False)
+                return False
             try:
                 delivery_receipts.mark_snapshot(True, namespace=namespace)
             except Exception as exc:
-                safe_log(f"[渠道回执] 更新存档标记失败 原因={type(exc).__name__}")
+                try:
+                    safe_log(f"[渠道回执] 更新存档标记失败 原因={type(exc).__name__}")
+                except Exception:
+                    pass
     except Exception as exc:
-        print(f"[推送存档失败] {type(exc).__name__}: {exc}")
-        print(traceback.format_exc())
-        logging.warning(f"{route} 推送已发送但存档失败: {exc}", exc_info=True)
         delivery_receipts.mark_snapshot(False)
+        _safe_delivery_print(f"[推送存档失败] {type(exc).__name__}: {exc}")
+        _safe_delivery_print(traceback.format_exc())
+        try:
+            logging.warning(f"{route} 推送已发送但存档失败: {exc}", exc_info=True)
+        except Exception:
+            pass
         return False
     return True
 
@@ -1733,7 +1756,7 @@ def _revalidate_compensation_claim(path, subscriptions_path, claim, summary):
     with file_lock(path):
         ledger = delivery_receipts.read_ledger(path)
         events = ledger["events"]
-        index = next((i for i, e in enumerate(events) if e["event_id"] == claimed["event_id"]), None)
+        index = delivery_receipts.receipt_index(events, claimed["event_id"])
         state = events[index]["channels"].get(channel) if index is not None else None
         if (not state or not attempt_id or state.get("claim_attempt_id") != attempt_id
                 or state.get("compensation_state") != "manual_review_blocked"
@@ -1823,8 +1846,25 @@ def _retry_receipt_channel(path, subscriptions_path, claim, summary):
         return status, observed.get("reason_code", status), observed.get("error_type")
 
 
-def _next_pending_channel(events, visited, summary):
+def _next_pending_channel(events, visited, summary, issues):
     for index, event in enumerate(events):
+        if index in issues:
+            # Corrupt IDs are neither unique nor necessarily hashable.
+            key = (index, "corrupt")
+            if key not in visited:
+                visited.add(key)
+                summary["corrupt_entries"] += 1
+                if delivery_receipts.has_blocked_channel(event):
+                    summary["blocked"] += 1
+                event_id = event.get("event_id") if isinstance(event, dict) else None
+                # Only expose IDs in the native uuid4().hex format.
+                safe_id = (event_id if isinstance(event_id, str) and len(event_id) == 32
+                           and all(c in "0123456789abcdef" for c in event_id) else None)
+                try:
+                    safe_log_json("[渠道补偿][坏回执隔离] ", dict(index=index, event_id=safe_id, reason=issues[index]))
+                except Exception:
+                    pass
+            continue
         for channel in delivery_receipts.CHANNELS:
             key = (event["event_id"], channel)
             if key in visited:
@@ -1846,9 +1886,11 @@ def _claim_next_compensation(path, subscriptions_path, visited, summary):
         with file_lock(path):
             ledger = delivery_receipts.read_ledger(path)
             events = ledger["events"]
-            active = sum(map(delivery_receipts.is_active_event, events))
+            issues = delivery_receipts.receipt_issues(events)
+            active = sum(delivery_receipts.has_blocked_channel(e) if i in issues
+                         else delivery_receipts.is_active_event(e) for i, e in enumerate(events))
             summary.update(active_unresolved=active, capacity_overflow=active > delivery_receipts.MAX_STORED_EVENTS)
-            pending = _next_pending_channel(events, visited, summary)
+            pending = _next_pending_channel(events, visited, summary, issues)
             if pending is None:
                 return None
             index, channel = pending
@@ -1898,14 +1940,14 @@ def _advance_compensation_baseline(path, ledger, event, summary):
 def compensate_pending_notifications(receipts_path=None, subscriptions_path=None):
     summary = dict(checked=0, compensated=0, still_pending=0, blocked=0, exhausted=0,
                    cancelled=0, expired=0, superseded=0, stale_baseline_skipped=0,
-                   claim_conflicts=0, active_unresolved=0, capacity_overflow=False)
+                   claim_conflicts=0, active_unresolved=0, capacity_overflow=False, corrupt_entries=0)
     path = Path(DELIVERY_RECEIPTS_PATH if receipts_path is None else receipts_path).resolve()
     if path == (DATA_DIR / "delivery_receipts.json").resolve() and os.environ.get("NO_LIVE_API") == "1":
         return summary
     if not path.exists():
         return summary
     subscriptions_path = Path(SUBSCRIPTIONS_PATH if subscriptions_path is None else subscriptions_path)
-    visited: set[tuple[str, str]] = set()
+    visited: set[tuple[str | int, str]] = set()
     while (claim := _claim_next_compensation(path, subscriptions_path, visited, summary)) is not None:
         claimed_event, channel, _, attempt_id, _ = claim
         result = _retry_receipt_channel(path, subscriptions_path, claim, summary)
@@ -1927,7 +1969,10 @@ def compensate_pending_notifications(receipts_path=None, subscriptions_path=None
             cap = delivery_receipts.rebalance_ledger(ledger, now_iso=delivery_receipts.timestamp())
             summary.update(active_unresolved=cap["active_count"], capacity_overflow=cap["overflow"])
             delivery_receipts.write_ledger(path, ledger)
-    safe_log_json("[渠道补偿] ", summary)
+    try:
+        safe_log_json("[渠道补偿] ", summary)
+    except Exception:
+        pass
     return summary
 
 
@@ -2037,25 +2082,26 @@ def _deliver_notification(sub: dict, route: str, message_kwargs: dict) -> bool:
         sent = bool(email_sent or pushplus_sent)
         _log_delivery_channels(sub, route, method, email_sent, pushplus_sent)
         if sent:
-            print("[推送] 开始保存推送payload/页面详情")
             persist_attempted = True
+            _safe_delivery_print("[推送] 开始保存推送payload/页面详情")
             _persist_delivered_payload(payload, route)
             print("[推送] 发送完成")
         else:
-            print(f"[推送] 发送结果为False，method={method}, email={'yes' if email else 'no'}")
+            _safe_delivery_print(f"[推送] 发送结果为False，method={method}, email={'yes' if email else 'no'}")
 
         return sent
     except Exception as e:
-        print(f"[推送失败] {type(e).__name__}: {e}")
-        print(traceback.format_exc())
         _log_delivery_channels(sub, route, method, email_sent, pushplus_sent, aborted=type(e).__name__,
                                error_channel=sending)
+        if (email_sent or pushplus_sent) and not persist_attempted:
+            persist_attempted = True
+            _safe_delivery_print("[推送] 开始保存推送payload/页面详情")
+            _persist_delivered_payload(payload, route)
+        _safe_delivery_print(f"[推送失败] {type(e).__name__}: {e}")
+        _safe_delivery_print(traceback.format_exc())
         if not (email_sent or pushplus_sent):
             return False
-        print("[推送] 中断前已有渠道受理，按已发送处理")
-        if not persist_attempted:
-            print("[推送] 开始保存推送payload/页面详情")
-            _persist_delivered_payload(payload, route)
+        _safe_delivery_print("[推送] 中断前已有渠道受理，按已发送处理")
         return True
 
 

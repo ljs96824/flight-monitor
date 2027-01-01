@@ -8,6 +8,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 from pathlib import Path
 from threading import RLock
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -101,11 +102,108 @@ def event_expired(event, now_iso):
     return created is None or now is None or (now - created).total_seconds() > DEFAULT_EVENT_TTL_SECONDS
 
 
+_CHANNEL_STATUSES = frozenset({"not_selected", "accepted", "not_attempted", "rejected", "timeout_unknown"})
+_COMPENSATION_STATES = ACTIVE_COMPENSATION_STATES | SETTLED_COMPENSATION_STATES
+
+
+def _nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def inspect_receipt_event(event):
+    """Validate only the envelope; version, privacy and TTL have their own gates."""
+    if not isinstance(event, dict):
+        return "not_object"
+    if event.get("corrupt_entry") is True and "subscription_id" not in event:
+        return "quarantined"
+    for key in ("event_id", "subscription_id", "route"):
+        if not _nonblank(event.get(key)):
+            return "invalid_" + key
+    channels = event.get("channels")
+    if not isinstance(channels, dict) or set(channels) != set(CHANNELS):
+        return "invalid_channels"
+    for state in channels.values():
+        if not isinstance(state, dict):
+            return "invalid_channel_state"
+        status = state.get("status")
+        compensation = state.get("compensation_state")
+        attempts = state.get("compensation_attempts")
+        recipient = state.get("recipient_fingerprint")
+        if (not isinstance(status, str) or status not in _CHANNEL_STATUSES
+                or not isinstance(compensation, str) or compensation not in _COMPENSATION_STATES
+                or type(attempts) is not int or attempts < 0
+                or (recipient is not None and not isinstance(recipient, str))
+                or ("claim_attempt_id" in state and not _nonblank(state["claim_attempt_id"]))):
+            return "invalid_channel_state"
+    if (channels["pushplus"]["compensation_state"] == "pending"
+            and not isinstance(event.get("pushplus_title"), str)):
+        return "invalid_pushplus_title"
+    return None
+
+
+def duplicate_event_ids(events):
+    seen, duplicates = set(), set()
+    for event in events:
+        if isinstance(event, dict) and _nonblank(key := event.get("event_id")):
+            if key in seen:
+                duplicates.add(key)
+            seen.add(key)
+    return duplicates
+
+
+def receipt_issues(events):
+    duplicates = duplicate_event_ids(events)
+    issues = {}
+    for index, event in enumerate(events):
+        key = event.get("event_id") if isinstance(event, dict) else None
+        if isinstance(key, str) and key in duplicates:
+            issues[index] = "duplicate_event_id"
+        elif reason := inspect_receipt_event(event):
+            issues[index] = reason
+    return issues
+
+
+def _blocked_channels(event):
+    channels = event.get("channels") if isinstance(event, Mapping) else None
+    if isinstance(channels, Mapping):
+        for name in CHANNELS:
+            if is_manual_review_blocked(channels.get(name)):
+                yield name
+
+
+def has_blocked_channel(event):
+    return any(_blocked_channels(event))
+
+
+def _quarantine(event):
+    # A tombstone never carries dispatch data. Keep indistinguishable IDs
+    # indistinguishable, even when one sibling later rotates out of history.
+    key = event.get("event_id") if isinstance(event, dict) else None
+    digest = None
+    if _nonblank(key):
+        if inspect_receipt_event(event) == "quarantined" and re.fullmatch(r"isolated-[a-f0-9]{32}", key):
+            digest = key
+        else:
+            digest = "isolated-" + hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+    channels = {name: dict(status="timeout_unknown", compensation_state="manual_review_blocked")
+                for name in _blocked_channels(event)}
+    return dict(corrupt_entry=True, event_id=digest, channels=channels)
+
+
+def _isolated_events(events):
+    """Only for writes or redacted review; an idle scan never repairs the ledger."""
+    issues = receipt_issues(events)
+    return [_quarantine(e) if i in issues else e for i, e in enumerate(events)]
+
+
 def newer_event(events, index):
     """Prefer append sequence. Legacy receipts are ordered by UTC instant, then position."""
+    issues = receipt_issues(events)
+    if index in issues:
+        return None
     newest = index
     for pos, other in enumerate(events):
-        if pos == index or other["subscription_id"] != events[index]["subscription_id"]:
+        if pos == index or pos in issues or other["subscription_id"] != events[index]["subscription_id"]:
             continue
         previous = events[newest]
         a, b = previous.get("event_seq"), other.get("event_seq")
@@ -386,6 +484,8 @@ def read_ledger(path):
 
 
 def baseline_scope_key(event):
+    if not isinstance(event, Mapping):
+        return None
     sub_id = str(event.get("subscription_id") or "").strip() or f"route:{event.get('route', '')}"
     payload = event.get("delivery_payload")
     returning = isinstance(payload, Mapping) and payload.get("processing_phase") == "return_only"
@@ -394,6 +494,8 @@ def baseline_scope_key(event):
 
 def is_strictly_newer(cand, base, *, events=()):
     """Send initiation outranks receipt order. Local counters only compare within one boot."""
+    if not all(isinstance(row, Mapping) and _nonblank(row.get("event_id")) for row in (cand, base)):
+        return False
     if cand.get("event_id") == base.get("event_id"):
         return False
     a, b = _utc_time(cand.get("created_at")), _utc_time(base.get("created_at"))
@@ -406,16 +508,23 @@ def is_strictly_newer(cand, base, *, events=()):
     a, b = cand.get("event_seq"), base.get("event_seq")
     if type(a) is int or type(b) is int:
         return type(a) is int and type(b) is int and a > b
-    positions = {e.get("event_id"): i for i, e in enumerate(events)}
+    issues = receipt_issues(events)
+    positions = {e["event_id"]: i for i, e in enumerate(events) if i not in issues}
     return positions.get(cand.get("event_id"), -1) > positions.get(base.get("event_id"), len(events))
 
 
 def evaluate_baseline_guard(ledger, event, *, now_iso=None):
-    scope = baseline_scope_key(event)
     events = ledger.get("events", [])
+    issues = receipt_issues(events)
+    if inspect_receipt_event(event) or any(
+            isinstance(events[i], dict) and events[i].get("event_id") == event["event_id"] for i in issues):
+        return dict(allowed=False, scope=None, winning_baseline=None,
+                    audit=dict(outcome="invalid_receipt", checked_at=now_iso or timestamp()))
+    scope = baseline_scope_key(event)
     watermark = ledger.get("baselines", {}).get(scope)
     references = [watermark] if watermark is not None else []
-    references.extend(e for e in events if e.get("snapshot_persisted") is True and baseline_scope_key(e) == scope)
+    references.extend(e for i, e in enumerate(events) if i not in issues
+                      and e.get("snapshot_persisted") is True and baseline_scope_key(e) == scope)
     winner = None
     for base in references:
         if not is_strictly_newer(event, base, events=events):
@@ -435,7 +544,9 @@ def _trim_baselines(ledger):
     baselines = ledger["baselines"]
     if len(baselines) <= MAX_STORED_BASELINES:
         return
-    active = {baseline_scope_key(e) for e in ledger.get("events", [])}
+    events = ledger.get("events", [])
+    issues = receipt_issues(events)
+    active = {baseline_scope_key(e) for i, e in enumerate(events) if i not in issues}
     oldest = datetime.min.replace(tzinfo=timezone.utc)
     inactive = sorted(
         (scope for scope in baselines if scope not in active),
@@ -464,28 +575,41 @@ def record_baseline_persisted(ledger, event, *, now_iso=None):
 
 def is_manual_review_blocked(state):
     # A manual cancellation settles the channel without rewriting transport history.
+    if not isinstance(state, Mapping):
+        return False
     compensation = state.get("compensation_state")
     return compensation == "manual_review_blocked" or (
-        state.get("status") == "timeout_unknown" and compensation not in SETTLED_COMPENSATION_STATES
+        state.get("status") == "timeout_unknown" and (
+            not isinstance(compensation, str) or compensation not in SETTLED_COMPENSATION_STATES
+        )
     )
 
 
 def is_active_event(event) -> bool:
-    return any(ch.get("compensation_state") in ACTIVE_COMPENSATION_STATES or is_manual_review_blocked(ch)
-               for ch in event.get("channels", {}).values())
+    if inspect_receipt_event(event):
+        return has_blocked_channel(event)
+    return any(ch["compensation_state"] in ACTIVE_COMPENSATION_STATES or is_manual_review_blocked(ch)
+               for ch in event["channels"].values())
+
+
+def _retained_indices(events):
+    chosen = {i for i, event in enumerate(events) if is_active_event(event)}
+    for i in reversed(range(len(events))):
+        if len(chosen) >= MAX_STORED_EVENTS:
+            break
+        chosen.add(i)
+    return chosen
 
 
 def _trim(events):
-    active = [e for e in events if is_active_event(e)]
-    chosen = {e["event_id"] for e in active}
-    for e in reversed(events):
-        if len(chosen) >= MAX_STORED_EVENTS:
-            break
-        chosen.add(e["event_id"])
-    return [e for e in events if e["event_id"] in chosen]
+    source = _isolated_events(events)
+    chosen = _retained_indices(source)
+    return [event for i, event in enumerate(source) if i in chosen]
 
 
 def write_ledger(path, ledger):
+    if isinstance(ledger, dict) and isinstance(ledger.get("events"), list):
+        ledger = dict(ledger, events=_isolated_events(ledger["events"]))
     clean, _ = replace_lone_surrogates(ledger)
     check_json_nesting(clean)
     write_text_atomic(path, json.dumps(clean, ensure_ascii=False, indent=2, default=str))
@@ -494,9 +618,11 @@ def write_ledger(path, ledger):
 def _append_event(ledger, event):
     events = ledger["events"]
     baselines = ledger["baselines"]
-    rows = itertools.chain(events, baselines.values())
+    issues = receipt_issues(events)
+    rows = itertools.chain((e for i, e in enumerate(events) if i not in issues), baselines.values())
     latest = max((e["event_seq"] for e in rows if type(e.get("event_seq")) is int), default=0)
-    event["event_seq"] = max(latest, len(events)) + 1
+    if inspect_receipt_event(event) is None:
+        event["event_seq"] = max(latest, len(events)) + 1
     rebalance_ledger(ledger, candidates=[*events, event])
 
 
@@ -504,14 +630,14 @@ def rebalance_ledger(ledger, *, candidates=None, now_iso=None) -> dict:
     prev_cap = ledger.get("capacity_status") if isinstance(ledger.get("capacity_status"), Mapping) else {}
     prev_overflow = prev_cap.get("overflow") is True
     prev_active = prev_cap.get("active_count", 0)
-    source = list(ledger["events"]) if candidates is None else list(candidates)
+    source = _isolated_events(ledger["events"] if candidates is None else candidates)
     baselines = ledger.setdefault("baselines", {})
-    retained = _trim(source)
+    kept = _retained_indices(source)
+    retained = [e for i, e in enumerate(source) if i in kept]
     if len(retained) < len(source):
         # A legacy v1 receipt may be the only copy of a generation about to rotate out.
-        kept = {e["event_id"] for e in retained}
-        for old in source:
-            if old["event_id"] not in kept and old.get("snapshot_persisted") is True:
+        for i, old in enumerate(source):
+            if i not in kept and inspect_receipt_event(old) is None and old.get("snapshot_persisted") is True:
                 scope = baseline_scope_key(old)
                 if scope not in baselines or is_strictly_newer(old, baselines[scope], events=source):
                     baselines[scope] = _watermark(old, old.get("updated_at") or old.get("created_at"))
@@ -523,8 +649,8 @@ def rebalance_ledger(ledger, *, candidates=None, now_iso=None) -> dict:
         state="active_overflow" if overflow else "normal", overflow=overflow,
         active_count=active_count,
         pending_count=sum(any(ch.get("compensation_state") == "pending" for ch in e["channels"].values())
-                          for e in retained),
-        blocked_count=sum(any(map(is_manual_review_blocked, e["channels"].values())) for e in retained),
+                          for e in retained if inspect_receipt_event(e) is None),
+        blocked_count=sum(map(has_blocked_channel, retained)),
         settled_count=len(retained) - active_count, stored_count=len(retained),
         overflow_count=max(0, active_count - MAX_STORED_EVENTS), max_stored_events=MAX_STORED_EVENTS,
         updated_at=now_iso or timestamp(),
@@ -545,12 +671,23 @@ def store_event(event, path=None, *, namespace=None):
             ledger = read_ledger(path)
             _append_event(ledger, event)
             write_ledger(path, ledger)
-    if any(ch["status"] == "accepted" for ch in event["channels"].values()):
+    if (inspect_receipt_event(event) is None
+            and any(ch["status"] == "accepted" for ch in event["channels"].values())):
         _SNAPSHOT.set(dict(event=event, path=path, namespace=namespace))
 
 
+def receipt_index(events, event_id):
+    if not _nonblank(event_id):
+        return None
+    matches = [i for i, e in enumerate(events) if isinstance(e, dict) and e.get("event_id") == event_id]
+    if len(matches) == 1 and inspect_receipt_event(events[matches[0]]) is None:
+        return matches[0]
+    return None
+
+
 def _find_event(ledger, event_id):
-    return next((e for e in ledger["events"] if e["event_id"] == event_id), None)
+    index = receipt_index(ledger["events"], event_id)
+    return ledger["events"][index] if index is not None else None
 
 
 def claim_channel_attempt(ledger, *, event_id, channel, now_iso=None) -> str:
@@ -628,7 +765,7 @@ def list_manual_review_claims(path) -> list[dict]:
                       "error_type", "claim_attempt_id", "claimed_at")
     claims = []
     with file_lock(path):
-        for event in read_ledger(path)["events"]:
+        for event in _isolated_events(read_ledger(path)["events"]):
             for channel, state in event["channels"].items():
                 if not is_manual_review_blocked(state):
                     continue
@@ -688,8 +825,10 @@ def snapshot_transaction():
         ledger = _MEMORY_LEDGERS[pending["namespace"]] if path is None else read_ledger(path)
         event = pending["event"]
         # A full queue of active claims can evict even a just-accepted receipt.
-        item = next((e for e in ledger["events"] if e["event_id"] == event["event_id"]), event)
-        active = dict(pending, ledger=ledger, event=item)
+        item = _find_event(ledger, event.get("event_id")) if isinstance(event, dict) else None
+        if item is None:
+            item = event
+        active = dict(pending, ledger=ledger, event=item, original=event)
         _SNAPSHOT.set(active)
         try:
             yield active
@@ -710,12 +849,19 @@ def _check_snapshot(namespace, *, advance):
         if guard["allowed"] and not advance:
             return True
         _SNAPSHOT.set(None)
+        if guard.get("audit", {}).get("outcome") == "invalid_receipt":
+            return False
+        # Stage the ledger and its event together so the staged row keeps its identity.
+        target, row = (ledger, event) if pending["path"] is None else deepcopy((ledger, event))
         if guard["allowed"]:
-            record_baseline_persisted(ledger, event)
+            record_baseline_persisted(target, row)
         else:
-            event.update(baseline_guard=guard["audit"], updated_at=guard["audit"]["checked_at"])
+            row.update(baseline_guard=guard["audit"], updated_at=guard["audit"]["checked_at"])
         if pending["path"] is not None:
-            write_ledger(pending["path"], ledger)
+            write_ledger(pending["path"], target)
+            event.update(row)
+            pending["original"].update(row)
+            ledger["baselines"] = target["baselines"]
         return guard["allowed"]
 
 
