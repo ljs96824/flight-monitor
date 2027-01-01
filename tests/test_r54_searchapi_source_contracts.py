@@ -29,7 +29,7 @@ ROUTE = ("PVG", "KIX", "2026-12-01")
 KEY = "SYNTH_R54_KEY"
 NOTE = "SearchAPI展示价,税费构成未拆分,以支付页为准"
 PROTECTED_FILES = {
-    "request_cache.py": (54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"),
+    "request_cache.py": (57721, "fe288a274ffab1200beff4bd886fa050ff5a90b5ec4b14ab79e52edb822e4195"),
     "collection_plan.py": (40824, "8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e"),
     "airport_logistics.py": (8211, "62c5915d88783dd4ecaec5a5e285897208f497f5382ba16f6e5917c09bf25109"),
     "constraint_fingerprint.py": (11459, "b396aef5431cc976754bab2a5a2474641b78d38002844a808521b2f228c415a9"),
@@ -40,7 +40,7 @@ PROTECTED_FILES = {
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "sources/hasdata_source.py": (2694, "464b81201403cf54696bdc9b639f87526e3a9fe6fab2ab95b6371ebd33c1f07c"),
     "sources/juhe_source.py": (21312, "1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d"),
-    "sources/serpapi_source.py": (16030, "eeefaac3e4b1bdb9fce18e7d2db55adcd82e172ef59c7b4cd17aaa53dd571ad4"),
+    "sources/serpapi_source.py": (19543, "48e07f587f350e0961f49f60bb36ab45252c0ec9218f810055cfd83509edf0ba"),
     "sources/aggregator.py": (68214, "3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad"),
     "tests/fixtures/form_normalization_baseline_v1.json": (180179, "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
@@ -81,7 +81,7 @@ SCOPES = {
         "_is_retryable_source_io_error": "cea99f9bfba80fd19c2ede890822330eae9d480a021b1f234f864c8e498d01d3",
         "_redact_error_text": "53269beb15a81b5e69c2dd2ef15fd1f2b0f14cb837bce7aa626ade00210044db",
         "_redact_exception_path": "8479837b3e4596414629ea444c229e617334bad768ef9b9c78f4dd478de920d3",
-        "cached_fetch": "5978032d7a7a1462d0c77dc75ef4359d5cf0ba8a98c6ea2c8c337dabcf2e31c9",
+        "cached_fetch": "ff8a475dce21eca6e5756c8480797b6b20c1ff20b436c8152e5a55fae78df96e",
     },
     ("sources/serpapi_source.py", None): {
         "_serpapi_travel_class": "254b103c62efef8ce03fad7b3ad2540d396d482fd9e622b2b180d63ab65ae590",
@@ -89,7 +89,7 @@ SCOPES = {
     },
     ("sources/serpapi_source.py", "SerpAPISource"): {
         "preflight_skip": "87ab2ea214436466b61250ae5d18b56596d17b97a810375540cf5bb19fd5380f",
-        "fetch": "7a7f65209eb733f2edcc7438aaf6fd4afb63ffd5ef2f9df21b24881f0fdd0072",
+        "fetch": "4589760e094670f25738bb847e971584395b701a2ffa535e25feac4d34693d67",
     },
     ("sources/juhe_source.py", None): {
         "_is_success_response": "098fc398630a606e0786e66582023cc83519525e1c10a0fa6734ba0c4435239a",

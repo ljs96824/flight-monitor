@@ -58,7 +58,7 @@ PROTECTED = {
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
     "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (25116, "ac2f6e596b6456a46cec1e86d58865b0367d4c7ea85ca9c793a4795ba1e0765e"),
+    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (25116, "324a35b08d8ccd5b076663649de014aefa9630985c4677e604b740ffbfef155e"),
 }
 
 

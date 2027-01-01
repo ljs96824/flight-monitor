@@ -436,13 +436,24 @@ class TestTrack4Guards(unittest.TestCase):
             # Restore pre-R95 locks only for the historical R54/R55 handoff replay.
             if path.startswith(("tests/test_r54_", "tests/test_r55_")):
                 src = src.replace(
-                    '54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"',
+                    '57721, "fe288a274ffab1200beff4bd886fa050ff5a90b5ec4b14ab79e52edb822e4195"',
                     '53260, "9be193cf38f23c2ee507d9e9a40a3b0d8a7f782cbcb807662b1f4423d8ece3a3"',
                     1,
                 )
                 src = src.replace(
-                    "5978032d7a7a1462d0c77dc75ef4359d5cf0ba8a98c6ea2c8c337dabcf2e31c9",
+                    "ff8a475dce21eca6e5756c8480797b6b20c1ff20b436c8152e5a55fae78df96e",
                     "6680473b730fee826f72c937d84d148e66de060ae2dd023865c9761ffdaaa4e3",
+                    1,
+                )
+                src = src.replace(
+                    '"4589760e094670f25738bb847e971584395b701a2ffa535e25feac4d34693d67"',
+                    '"7a7f65209eb733f2edcc7438aaf6fd4afb63ffd5ef2f9df21b24881f0fdd0072"',
+                    1,
+                )
+            if path.startswith(("tests/test_r41_", "tests/test_r54_", "tests/test_r55_")):
+                src = src.replace(
+                    '19543, "48e07f587f350e0961f49f60bb36ab45252c0ec9218f810055cfd83509edf0ba"',
+                    '16030, "eeefaac3e4b1bdb9fce18e7d2db55adcd82e172ef59c7b4cd17aaa53dd571ad4"',
                     1,
                 )
             if path.startswith("tests/test_r55_"):

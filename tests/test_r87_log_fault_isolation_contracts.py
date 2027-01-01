@@ -331,7 +331,7 @@ class LogFaultGuards(unittest.TestCase):
         expected = {
             "round_cleanup.py": (1811, "68adc55da67b67fbaad5418c9c84d50ceccff2d0175f1dba17d3d6a6456eff37"),
             "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),
-            "request_cache.py": (54364, "ccb99f217dc5add8bb0f76623fb814e555b855049801d5ae8283bac9b845366f"),
+            "request_cache.py": (57721, "fe288a274ffab1200beff4bd886fa050ff5a90b5ec4b14ab79e52edb822e4195"),
             "research_state_store.py": (3349, "6c581b2fdc22fc228b581a21b65224a363b6416ac3eb603ffd748c724e7d9326"),
             "subscription_repository.py": (13893, "504c3aebb6298614323abb1eaddad6e9ebc1cb5735834dbf219227950f4a818d"),
         }

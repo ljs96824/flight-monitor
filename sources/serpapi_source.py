@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import re
 from datetime import datetime, time, timedelta
+
+from requests import exceptions as requests_exceptions
 
 import flight_time
 from serpapi_credentials import SERPAPI_KEY_ALIASES, resolve_serpapi_key
@@ -30,6 +33,44 @@ SERPAPI_TRAVEL_CLASS = {
     "economy": 1,
     "business": 3,
 }
+_SERPAPI_SECRET_QUERY_RE = re.compile(r"(?i)\b(api[_-]?key|serp[_-]?api[_-]?key|access[_-]?token|token|key)=([^&\s\"']+)")
+
+
+def _redact_serpapi_text(value, api_key: str | None = None) -> str:
+    text = str(value or "")
+    if api_key:
+        text = text.replace(api_key, "***")
+    return _SERPAPI_SECRET_QUERY_RE.sub(r"\1=***", text)
+
+
+def _sanitize_serpapi_raw(raw, api_key: str | None = None) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    clean = copy.deepcopy(raw)
+    for fields in (clean, clean.get("search_parameters")):
+        if isinstance(fields, dict):
+            for name in ("api_key", "serp_api_key"):
+                if name in fields:
+                    fields[name] = "***"
+    if isinstance(clean.get("error"), str):
+        clean["error"] = _redact_serpapi_text(clean["error"], api_key)
+    return clean
+
+
+def _is_serpapi_quota_error(error_text: str) -> bool:
+    low = str(error_text or "").strip().lower()
+    if not low or any(term in low for term in (
+        "timeout", "timed out", "time out", "time limit", "deadline exceeded", "gateway time",
+        "超时", "invalid api key", "hasn't returned any results", "no results",
+    )):
+        return False
+    return any(term in low for term in (
+        "run out of searches", "out of searches", "no searches left", "0 searches left",
+        "no more searches", "not enough searches", "insufficient searches", "searches exhausted",
+        "search limit", "monthly limit", "plan limit", "exceeded your monthly", "out of credits",
+        "no credits left", "insufficient credits", "credits exhausted", "quota",
+        "配额不足", "配额耗尽", "额度耗尽", "额度不足", "次数已用完", "次数用尽", "搜索次数已用尽",
+    ))
 
 
 def _missing_key_result() -> dict:
@@ -78,9 +119,39 @@ class SerpAPISource(FlightSource):
         }
 
         search = GoogleSearch(params)
-        results = search.get_dict()
-        if "error" in results:
-            raise RuntimeError(results["error"])
+        try:
+            results = search.get_dict()
+        except requests_exceptions.HTTPError as exc:
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
+            try:
+                parsed_json = response.json() if response is not None else {}
+            except (ValueError, AttributeError):
+                parsed_json = {}
+            error = parsed_json.get("error") if isinstance(parsed_json, dict) else None
+            parts = (error, getattr(response, "text", None), str(exc))
+            clean_msg = _redact_serpapi_text(" ".join(str(part) for part in parts if part), api_key)
+            if not _is_serpapi_quota_error(clean_msg):
+                raise
+            return {
+                "flights": [], "raw_result_count": 0, "source": self.name,
+                "source_status": "failed_quota",
+                "error": f"SerpAPI配额耗尽: {clean_msg}", "reason": clean_msg,
+                "error_type": type(exc).__name__, "error_code": status_code,
+                "quota_code": str(status_code or "serpapi_quota_exhausted"),
+                "raw": _sanitize_serpapi_raw(parsed_json, api_key),
+            }
+        if isinstance(results, dict) and "error" in results:
+            error_text = _redact_serpapi_text(results.get("error"), api_key)
+            if not _is_serpapi_quota_error(error_text):
+                raise RuntimeError(error_text)
+            return {
+                "flights": [], "raw_result_count": 0, "source": self.name,
+                "source_status": "failed_quota",
+                "error": f"SerpAPI配额耗尽: {error_text}", "reason": error_text,
+                "quota_code": "serpapi_quota_exhausted",
+                "raw": _sanitize_serpapi_raw(results, api_key),
+            }
 
         flights = parse_google_flights(
             results,
