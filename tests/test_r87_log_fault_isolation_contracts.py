@@ -325,9 +325,17 @@ class LogFaultIsolationContracts(unittest.TestCase):
 
 class LogFaultGuards(unittest.TestCase):
     def test_g07_untouched_protected_modules_ast_locks_round_cleanup_and_no_live_api_sinks_hold(self):
-        r83.CompensationGuards(
-            "test_g07_untouched_protected_modules_ast_locks_eof_and_no_live_api_sinks_hold"
-        ).debug()
+        import test_email_no_live_api_sink as email_sink
+        import test_pushplus_no_live_api_sink as push_sink
+
+        for name in ("main.py", "delivery_receipts.py"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertEqual(len(text) - len(text.rstrip("\n")), 1, name)
+        email_sink.EmailNoLiveApiSinkContractTest("test_scope_comment_and_first_business_statement_are_exact").debug()
+        for name in ("test_gate_is_first_business_statement_and_branch_is_fixed",
+                     "test_pushplus_network_gateway_call_graph_is_exact"):
+            push_sink.PushPlusNoLiveStaticContractTest(name).debug()
+
         expected = {
             "round_cleanup.py": (1811, "68adc55da67b67fbaad5418c9c84d50ceccff2d0175f1dba17d3d6a6456eff37"),
             "atomic_json_store.py": (11481, "1b32ed999889d22ccfaae6e10a3b150bec628b8087c9860ec5f736a87c56ce71"),

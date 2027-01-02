@@ -239,7 +239,30 @@ class MonotonicBaseline(unittest.TestCase):
 
 class BaselineGuards(unittest.TestCase):
     def test_g07_untouched_protected_modules_ast_locks_eof_and_no_live_api_sinks_hold(self):
-        r83.CompensationGuards("test_g07_untouched_protected_modules_ast_locks_eof_and_no_live_api_sinks_hold").debug()
+        import ast
+        from hashlib import sha256
+        from pathlib import Path
+        import test_email_no_live_api_sink as email_sink
+        import test_pushplus_no_live_api_sink as push_sink
+        import test_sqlite_connection_lifecycle as sqlite_test
+        from tests import test_r55_cli_exit_and_telemetry_isolation_contracts as r55
+
+        root = Path(__file__).resolve().parents[1]
+        for name in ("main.py", "delivery_receipts.py"):
+            text = (root / name).read_text(encoding="utf-8")
+            self.assertEqual(len(text) - len(text.rstrip("\n")), 1, name)
+        source = (root / "main.py").read_text(encoding="utf-8")
+        nodes = {f.name: f for f in ast.parse(source).body if isinstance(f, ast.FunctionDef)}
+        locks = r55.SCOPES[("main.py", None)]
+        self.assertEqual(len(locks), 6)
+        for name, expected in locks.items():
+            segment = ast.get_source_segment(source, nodes[name])
+            self.assertEqual(sha256(segment.encode("utf-8")).hexdigest(), expected, name)
+        email_sink.EmailNoLiveApiSinkContractTest("test_scope_comment_and_first_business_statement_are_exact").debug()
+        for name in ("test_gate_is_first_business_statement_and_branch_is_fixed",
+                     "test_pushplus_network_gateway_call_graph_is_exact"):
+            push_sink.PushPlusNoLiveStaticContractTest(name).debug()
+        sqlite_test.SqliteConnectionLifecycleContractTest("test_production_direct_connect_points_match_frozen_registry").debug()
 
     def test_g08_frozen_three_surfaces_eleven_form_baselines_and_normal_roundtrip_stay_exact(self):
         r81.PriceCopyGuards(

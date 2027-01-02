@@ -31,7 +31,7 @@ PROTECTED = {
     "main.py": (201186, "dbf4eedff534dedc1ac4d0656c50063c466edd64b46db259b6f135c8678099e1"),
     "analyzer.py": (585242, "b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae"),
     "notifier.py": (682808, "f34221e0146620cb762110597ba7a294a266c74c83eb1ae4b5b70d4b6bcb8717"),
-    "form_structure.py": (56268, "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59"),
+    "form_structure.py": (56407, "44b4c0292e18cd93dbc7b6d1b5a00cf203649ecf3df42366d5f0a682ce405611"),
     "form_pages.py": (77998, "f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02"),
     "form_concepts.py": (37206, "cf535034c4242c291b6cf1f66c7335497e0fb2e4ecbf238492662b6621e1e9b6"),
     "companion_constraints.py": (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b"),
@@ -72,7 +72,7 @@ SCOPE_HASHES = {
         "_resolve_form_origin": "d8a980fe266ee032553cd387c30a9f78306fc0d7d315c03421ee397df26280b3",
         "_route_summary": "39164ccfd5c846a62a2cf3060fed94e5e8dcef9f00ee750d3dd31f03f4be40bc",
         "_short_transfer_value": "662f836b02e44eedee9956ccc4e046da1cb414ebc921adb8800660905b01cccc",
-        "subscription_to_form_values": "a3d9c718a69be699c412a7051e9bfdddfaa04b4c6d6f8adcb0c52a307d379450"
+        "subscription_to_form_values": "29a88b2350297d0a048f987c956d795071bbe0f5b36bcbc21ed7e00623cb0c89"
     }
 }
 

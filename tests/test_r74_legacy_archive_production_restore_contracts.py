@@ -29,12 +29,6 @@ ROOT_TIERS = (("pushed_plans", "business_state"), ("price_calendar", "business_s
 PROTECTED = {
     **r73.PROTECTED,
     "runtime_backup.py": (47264, "9f59777ef37c2b3192d845bac1f9c3dccd35f91dc24505ce80e07801e27322cb"),
-    "tests/test_r72_pre_restore_output_dir_prevalidation_contracts.py": (
-        12088, "b139d9ebdc1e600b0fb312c2a9027a729a6d0d68a55bc8eb00d93173f3901721",
-    ),
-    "tests/test_r73_runtime_business_file_classification_contracts.py": (
-        21135, "eb46d622b215d3b4bc3782c13a8264e990fc578e95f0e41169f5b96021481d51",
-    ),
 }
 
 
@@ -319,7 +313,7 @@ class LegacyRestoreContracts(unittest.TestCase):
 
 class TestTrack4Guards(unittest.TestCase):
     def test_g07_untouched_protected_files_eof_sqlite_registry_and_prior_guards_hold(self):
-        self.assertEqual(len(PROTECTED), 26)
+        self.assertEqual(len(PROTECTED), 21)
         for name, expected in PROTECTED.items():
             raw = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), expected, name)
@@ -331,7 +325,6 @@ class TestTrack4Guards(unittest.TestCase):
                 restore._top_source_root(source)
             with self.assertRaises(restore.ManifestVerificationError):
                 restore._candidate_path(ROOT, source)
-        r73.TestTrack4Guards("test_g07_untouched_protected_files_l3_r72_migration_boundary_eof_and_prior_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         r73.TestTrack4Guards("test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact").debug()

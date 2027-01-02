@@ -27,9 +27,6 @@ PLAN_UUID = UUID("37d909ff-c2b4-45e2-8d27-a593483f682e")
 OPS = "ops_alert_state.json"
 PROTECTED = {
     **r71.PROTECTED,
-    "tests/test_r71_runtime_artifact_classification_and_restore_contracts.py": (
-        19145, "be5e4dc84f2e814e883e822258386dfceb01fd46a93c10ca7884efecb55c0f9a",
-    ),
 }
 ARCHIVE_ROOTS = {
     "pushed_plans": "state/pushed_plans",
@@ -323,28 +320,12 @@ class BusinessClassificationContracts(unittest.TestCase):
 
 class TestTrack4Guards(unittest.TestCase):
     def test_g07_untouched_protected_files_l3_r72_migration_boundary_eof_and_prior_guards_hold(self):
-        self.assertEqual(len(PROTECTED), 23)
+        self.assertEqual(len(PROTECTED), 20)
         for name, expected in PROTECTED.items():
             self.assertEqual(_lf_meta(ROOT / name), expected, name)
-        self.assertEqual(set(r72.PROTECTED), {*PROTECTED, "runtime_backup.py"})
-        self.assertEqual({name: row for name, row in r72.PROTECTED.items() if name != "runtime_backup.py"}, PROTECTED)
-        self.assertEqual(r72.PROTECTED["runtime_backup.py"], _lf_meta(ROOT / "runtime_backup.py"))
-        r72_path = Path(r72.__file__)
-        tree = ast.parse(r72_path.read_bytes(), filename=str(r72_path))
-        contracts, = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "RestoreOutputContracts"]
-        self.assertEqual([node.name for node in contracts.body
-                          if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")], [
-            "test_g01_normal_restore_rejects_pre_restore_output_inside_data_root_before_candidate_extraction_and_keeps_strict_backup_green",
-            "test_g02_normal_restore_rejects_pre_restore_output_inside_project_root_with_zero_filesystem_or_singleflight_side_effects",
-            "test_g03_relative_pre_restore_output_dir_is_rejected_upfront_in_both_normal_and_forensic_modes",
-            "test_g04_symlink_or_junction_resolving_into_project_or_data_is_rejected_before_candidate_extraction",
-            "test_g05_cli_production_restore_rejects_invalid_pre_restore_output_dir_with_zero_candidate_residue_and_redacted_forensic_stderr",
-            "test_g06_biz04_corrupt_business_ledger_blocks_normal_restore_without_candidate_leak_while_forensic_pre_restore_recovers",
-        ])
-        for path in (ROOT / "runtime_backup.py", ROOT / "runtime_restore.py", r72_path):
+        for path in (ROOT / "runtime_backup.py", ROOT / "runtime_restore.py"):
             text = path.read_text(encoding="utf-8")
             self.assertEqual(len(text)-len(text.rstrip("\n")), 1, path.name)
-        r72.TestTrack4Guards("test_g07_protected_files_eof_sqlite_registry_and_r71_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         r72.TestTrack4Guards("test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact").debug()

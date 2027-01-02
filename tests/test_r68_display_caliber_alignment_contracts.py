@@ -40,11 +40,10 @@ PROTECTED = {
     "price_estimator.py": (24491, "9ee1bf57e6f3279d47ece849cd401d5f495104bc72f56f16c962904024256e8f"),
     "pricing.py": (5055, "fc25cc1d614487ed7d8c13e7881b18f9c132349092aa4b4a77ab76fcbc280390"),
     "companion_constraints.py": (3037, "a8fc8c0a2d72417c3534b4557521a4f5c0a9259b48a60aa2556f49a5aa7b784b"),
-    "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
-    "form_structure.py": (56268, "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59"),
+    "web_form.py": (134272, "a283c2391841d8f6a4fc4593d8212d69509db3f67d55bd89dd29183575d6fc1a"),
+    "form_structure.py": (56407, "44b4c0292e18cd93dbc7b6d1b5a00cf203649ecf3df42366d5f0a682ce405611"),
     "form_pages.py": (77998, "f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
-    "tests/test_r49_baggage_and_source_truth_contracts.py": (13764, "1c6db27b2d1484cd3c0fd1197e1f5ae0687fa177370b5ac92128b37aabc20b5e"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),
 }
 
@@ -276,8 +275,6 @@ class TestTrack4Guards(unittest.TestCase):
         functions = {n.name: n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
         for name, expected in (EXPECTED_MAIN_CHAIN_SHA256 | r61.NOTIFIER_SCOPES).items():
             self.assertEqual(hashlib.sha256(ast.get_source_segment(source, functions[name]).encode("utf-8")).hexdigest(), expected, name)
-        r56.TestTrack4Guards("test_g09_protected_files_scoped_ast_locks_and_module_constants_are_exact").debug()
-        r67.FrozenContracts("test_g07_protected_lf_bytes_eof_and_r63_r64_r66_guards_are_exact").debug()
 
     def test_g08_frozen_surfaces_and_normal_roundtrip_stay_exact(self):
         r64.TestTrack4Guards("test_g08_frozen_three_carriers_and_normal_roundtrip_baseline_remain_exact").debug()

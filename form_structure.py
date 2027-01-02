@@ -1048,6 +1048,7 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
     origin = str(_first_defined(data.get("origin"), basic.get("origin"), default="") or "")
     origin_type = str(data.get("origin_type") or "")
     preset_origin = origin_type == "city" and origin in _PRESET_ORIGIN_CITIES
+    raw_monitor_mode = str(data.get("monitor_mode") or "").strip()
     values.update(
         {
             "subscription_index": data.get("_index"),
@@ -1073,7 +1074,7 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
             "return_date": _first_defined(data.get("return_date"), basic.get("return_date"), default=""),
             "date_flexibility": _first_defined(data.get("date_flexibility"), hard.get("date_flexibility"), constraints.get("date_flexibility_days"), default=0),
             "return_date_flexibility": _first_defined(data.get("return_date_flexibility"), default=0),
-            "monitor_mode": data.get("monitor_mode") or "quick",
+            "monitor_mode": raw_monitor_mode or "quick",
             "same_day_round_trip": bool(_first_defined(hard.get("same_day_round_trip"), constraints.get("same_day_round_trip"), soft.get("same_day_round_trip"), default=False)),
             "day_trip_period": _first_defined(hard.get("day_trip_period"), constraints.get("day_trip_period"), default="morning"),
         }
@@ -1093,6 +1094,8 @@ def subscription_to_form_values(subscription: Mapping | None) -> dict:
 
     _, team = resolve_team_passenger_counts(data)
     if team:
+        if not raw_monitor_mode:
+            values["monitor_mode"] = "precise"
         passenger_count, passengers = get_total_passengers(data)
         if passenger_count > 1 and not any(passengers[key] for key in ("child", "elderly", "infant")):
             companions = "multiple"

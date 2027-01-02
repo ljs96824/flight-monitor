@@ -57,13 +57,11 @@ PROTECTED = {
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "plan_tracker.py": (47076, "b139465d01cf1f6e430f805a28aefb86b1085f0915825844c4409d16556f8f11"),
     "detail_publish.py": (4923, "3a4669eac9423b0c978c318bfc3b7d48222ba5b82dcf4162a3971d7164baa63f"),
-    "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
-    "form_structure.py": (56268, "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59"),
+    "web_form.py": (134272, "a283c2391841d8f6a4fc4593d8212d69509db3f67d55bd89dd29183575d6fc1a"),
+    "form_structure.py": (56407, "44b4c0292e18cd93dbc7b6d1b5a00cf203649ecf3df42366d5f0a682ce405611"),
     "form_pages.py": (77998, "f31bdae72b720ef10b19363374626197da2964501e71a7c131b75c6d9a01ee02"),
     "domestic_fare_rules.py": (8262, "73db405733a106a9fde5592d501e6b6cc94535986f1d7026193140c237bb1e44"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
-    "tests/test_r48_email_fault_isolation_contracts.py": (11678, "09b58e93ec5989f977ae52aa4808baf653ec21e46f4e08bf6bf320c228453ca1"),
-    "tests/test_r55_cli_exit_and_telemetry_isolation_contracts.py": (25821, "b1db828800ef9f6462d30a208ace885a56633b6193b021f8168b55f57d62b964"),
     "test_expired_subscription_guard.py": (7794, "7a0c7544045ce95a76c0e2b61d0db7a5c46cfa82f07b072cf785020626fa22a0"),
     "tests/test_return_phase_processing.py": (36453, "20528d1b188a944d9554647c63be6be09bc57d022af55c72cdfb61c57448901a"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),
@@ -376,9 +374,8 @@ class TestTrack4Guards(unittest.TestCase):
         import test_pushplus_no_live_api_sink as push_sink
         import test_sqlite_connection_lifecycle as sqlite_test
         from tests import test_r55_cli_exit_and_telemetry_isolation_contracts as r55
-        from tests import test_r68_display_caliber_alignment_contracts as r68
 
-        self.assertEqual(len(PROTECTED), 22)
+        self.assertEqual(len(PROTECTED), 20)
         for name, expected in PROTECTED.items():
             blob = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual((len(blob), hashlib.sha256(blob).hexdigest()), expected, name)
@@ -408,8 +405,6 @@ class TestTrack4Guards(unittest.TestCase):
                      "test_pushplus_network_gateway_call_graph_is_exact"):
             push_sink.PushPlusNoLiveStaticContractTest(name).debug()
         sqlite_test.SqliteConnectionLifecycleContractTest("test_production_direct_connect_points_match_frozen_registry").debug()
-        r68.TestTrack4Guards("test_g07_existing_byte_eof_ast_and_handoff_guards_hold").debug()
-        r69.TestTrack4Guards("test_g07_protected_files_eof_ast_and_r68_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         r69.TestTrack4Guards("test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact").debug()

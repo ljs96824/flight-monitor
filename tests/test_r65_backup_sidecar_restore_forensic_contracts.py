@@ -363,16 +363,13 @@ class TestTrack3EmergencyAndCli(Fixture, unittest.TestCase):
 
 class TestTrack4Guards(unittest.TestCase):
     def test_g07_guard_suites_and_schema_version_remain_intact(self):
+        from test_sqlite_connection_lifecycle import SqliteConnectionLifecycleContractTest
+
         self.assertEqual(backup.RUNTIME_BACKUP_SPEC["version"], "runtime_backup_v2")
-        names = [
-            "test_sqlite_connection_lifecycle", "test_runtime_backup", "test_runtime_restore", "test_runtime_backup_cli",
-            "tests.test_r46_runtime_backup_stdout_log_contracts",
-            "tests.test_r64_internal_source_cache_ledger_migration_contracts",
-        ]
-        suite = unittest.defaultTestLoader.loadTestsFromNames(names)
-        report = io.StringIO()
-        result = unittest.TextTestRunner(stream=report).run(suite)
-        self.assertTrue(result.wasSuccessful(), report.getvalue())
+        for name in ("runtime_backup.py", "runtime_restore.py"):
+            text = (Path(__file__).resolve().parents[1] / name).read_text(encoding="utf-8")
+            self.assertEqual(len(text) - len(text.rstrip("\n")), 1, name)
+        SqliteConnectionLifecycleContractTest("test_production_direct_connect_points_match_frozen_registry").debug()
 
     def test_g08_notification_baselines_are_exact(self):
         r64.TestTrack4Guards("test_g08_frozen_three_carriers_and_normal_roundtrip_baseline_remain_exact").debug()

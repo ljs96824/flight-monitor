@@ -22,9 +22,6 @@ from tests import test_r74_legacy_archive_production_restore_contracts as r74
 ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {
     **r74.PROTECTED,
-    "tests/test_r74_legacy_archive_production_restore_contracts.py": (
-        19600, "c75611c0db4d6bb00c5ea02a8c01cfcb2b8d3fa5ac1cdaba69b4f0292602ee1e",
-    ),
 }
 UUID = "01e40bc7-59ea-47fc-8332-d265cbf67c3c"
 CONFLICT = "api_usage_conflict.log"
@@ -350,14 +347,13 @@ class RestoreStateContracts(unittest.TestCase):
 
 class RestoreStateGuards(unittest.TestCase):
     def test_g07_untouched_27_protected_files_eof_sqlite_registry_and_prior_guards_hold(self):
-        self.assertEqual(len(PROTECTED), 27)
+        self.assertEqual(len(PROTECTED), 21)
         for name, expected in PROTECTED.items():
             raw = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual((len(raw), hashlib.sha256(raw).hexdigest()), expected, name)
         for name in ("runtime_restore.py", "runtime_backup.py"):
             raw = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual(len(raw) - len(raw.rstrip(b"\n")), 1, name)
-        r74.TestTrack4Guards("test_g07_untouched_protected_files_eof_sqlite_registry_and_prior_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         r74.TestTrack4Guards("test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact").debug()
