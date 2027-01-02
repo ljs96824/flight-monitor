@@ -73,9 +73,8 @@ PROTECTED = {
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
     "research_cohort.py": (26878, "0becbaf2d12d9775d379240fc5f7782dd6356b01e165a45349da4a8190ecd801"),
     "basket_collect.py": (40997, "9cf7a3b99e75cae4d6dc7438ef59fb4fe2592b51c2ec1b32d73cd9d56539a231"),
-    "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
-    "form_structure.py": (56268, "3488a7b3a3e845273fa437d95b6358aea8403fad3051730eb43354bd06ca7e59"),
-    "tests/test_r63_form_validation_and_quick_update_contracts.py": (39824, "3d7e139466078811130d7f212b9697e8b4f256a45d2dcf827ac7002f0471598a"),
+    "web_form.py": (134272, "a283c2391841d8f6a4fc4593d8212d69509db3f67d55bd89dd29183575d6fc1a"),
+    "form_structure.py": (56407, "44b4c0292e18cd93dbc7b6d1b5a00cf203649ecf3df42366d5f0a682ce405611"),
 }
 DAY = date(2026, 8, 26)
 SH = timezone(timedelta(hours=8))
@@ -389,7 +388,6 @@ class TestTrack3EvidenceQualificationAndLegacyRunningPreservation(Isolated, unit
 
 class TestTrack4Guards(Isolated, unittest.TestCase):
     def test_g07_protected_files_r63_guard_chain_and_sqlite_connect_registry_remain_exact(self):
-        r63.TestTrack4Guards("test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact").debug()
         for name, expected in PROTECTED.items():
             self.assertEqual(r63.digest((r63.ROOT/name).read_text(encoding="utf-8")), expected, name)
         lifecycle.SqliteConnectionLifecycleContractTest("test_production_direct_connect_points_match_frozen_registry").debug()

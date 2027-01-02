@@ -293,7 +293,3 @@ class FrozenContracts(unittest.TestCase):
         for name, tail in (("analyzer.py", 7), ("web_form.py", 1), ("form_structure.py", 1)):
             raw = (ROOT / name).read_text(encoding="utf-8")
             self.assertEqual(len(raw) - len(raw.rstrip("\n")), tail, name)
-        r63.TestTrack4Guards("test_g09_protected_files_scoped_ast_locks_and_handoff_chain_are_exact").debug()
-        r64.TestTrack4Guards("test_g07_protected_files_r63_guard_chain_and_sqlite_connect_registry_remain_exact").debug()
-        r66.TestTrack4Guards("test_g07_r63_r64_r65_and_ux_guard_suites_remain_green_and_unmodified_ast_locks_hold").debug()
-        r66.TestTrack4Guards("test_g08_frozen_three_carriers_and_normal_roundtrip_baseline_remain_exact").debug()

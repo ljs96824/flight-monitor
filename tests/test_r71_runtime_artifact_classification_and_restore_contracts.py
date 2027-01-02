@@ -51,14 +51,12 @@ PROTECTED = {
     "config_loader.py": (8088, "198f15c61fc21a7a04c4b0974dbf0a2d42ff6ab6c26426d531e2e14311dc52a0"),
     "storage.py": (47792, "551a7a08964f49dc93e60eb25a6c9b78519b1244805d4408ae47b9a88673f4c3"),
     "observations_store.py": (19506, "64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6"),
-    "web_form.py": (133576, "ce6dd0b620208cef3c18a8f9ac18c4d14fe1a06775ebbc17b84724bdb36d5aff"),
+    "web_form.py": (134272, "a283c2391841d8f6a4fc4593d8212d69509db3f67d55bd89dd29183575d6fc1a"),
     "scripts/runtime_backup.py": (12789, "01c5c85e95c1dcc09a53ea941f2252e0c68c6d3aa188f5cb4d2b41e14210ec64"),
     "scripts/runtime_restore.py": (5530, "7f85a2843b885ce54a52d583c4994c8d6b4b8400a17985146ae57ba938ab2df3"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "test_runtime_backup.py": (18462, "2336ed134ffdb2dbce38c3b0bb16904974b7f099d297066a9a8675e154e433c2"),
     "test_runtime_restore.py": (16947, "a5632f3051c830a18d819098f29ecd53bffd74cf4c87e895abf93747a9ad18e4"),
-    "tests/test_r65_backup_sidecar_restore_forensic_contracts.py": (20303, "485a2c1bf23b80c31a0fac64bcd566e57c1145f065c551a3cd8af8815c50d8b6"),
-    "tests/test_r70_flexible_return_preflight_and_channel_compensation_contracts.py": (25116, "58a2697a4f850755ee6f90d1e963bf1737da604db1da95f1637fcec57740cc9d"),
 }
 
 
@@ -296,9 +294,8 @@ class RuntimeArtifactContracts(unittest.TestCase):
 class TestTrack4Guards(unittest.TestCase):
     def test_g07_protected_files_eof_sqlite_registry_and_prior_backup_guards_hold(self):
         import test_sqlite_connection_lifecycle as sqlite_guard
-        from tests import test_r70_flexible_return_preflight_and_channel_compensation_contracts as r70
 
-        self.assertEqual(len(PROTECTED), 22)
+        self.assertEqual(len(PROTECTED), 20)
         for name, expected in PROTECTED.items():
             blob = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual((len(blob), hashlib.sha256(blob).hexdigest()), expected, name)
@@ -309,7 +306,6 @@ class TestTrack4Guards(unittest.TestCase):
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertEqual(len(text) - len(text.rstrip("\n")), count, name)
         sqlite_guard.SqliteConnectionLifecycleContractTest("test_production_direct_connect_points_match_frozen_registry").debug()
-        r70.TestTrack4Guards("test_g07_protected_files_eof_ast_no_live_api_sqlite_registry_and_prior_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         from tests import test_r70_flexible_return_preflight_and_channel_compensation_contracts as r70

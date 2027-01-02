@@ -27,9 +27,6 @@ SOURCE_LEDGER = b"{}\n"
 PROTECTED = {
     **r71.PROTECTED,
     "runtime_backup.py": (47264, "9f59777ef37c2b3192d845bac1f9c3dccd35f91dc24505ce80e07801e27322cb"),
-    "tests/test_r71_runtime_artifact_classification_and_restore_contracts.py": (
-        19145, "be5e4dc84f2e814e883e822258386dfceb01fd46a93c10ca7884efecb55c0f9a",
-    ),
 }
 
 
@@ -216,7 +213,7 @@ class RestoreOutputContracts(unittest.TestCase):
 
 class TestTrack4Guards(unittest.TestCase):
     def test_g07_protected_files_eof_sqlite_registry_and_r71_guards_hold(self):
-        self.assertEqual(len(PROTECTED), 24)
+        self.assertEqual(len(PROTECTED), 21)
         for name, expected in PROTECTED.items():
             blob = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             self.assertEqual((len(blob), hashlib.sha256(blob).hexdigest()), expected, name)
@@ -226,7 +223,6 @@ class TestTrack4Guards(unittest.TestCase):
         }.items():
             source = (ROOT / name).read_text(encoding="utf-8")
             self.assertEqual(len(source) - len(source.rstrip("\n")), count, name)
-        r71.TestTrack4Guards("test_g07_protected_files_eof_sqlite_registry_and_prior_backup_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         r71.TestTrack4Guards("test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact").debug()

@@ -2869,6 +2869,19 @@ def _project_conflicting_team(record, edit_subscription_id):
         values = subscription_to_form_values(sanitized)
 
     if raw_team is not None:
+        if not str(record.get("monitor_mode") or "").strip():
+            from analyzer import resolve_team_passenger_counts
+
+            try:
+                needs_team_editor = parse_strict_non_negative_int(raw_team) > 0
+            except ValueError:
+                needs_team_editor = True
+            if needs_team_editor:
+                # 只探测商务上下文，不用占位人数覆盖待修复的原值。
+                hard = dict(sanitized.get("hard_constraints") or {}, team_passenger_count=1)
+                probe = {**sanitized, "hard_constraints": hard}
+                if resolve_team_passenger_counts(probe)[1] > 0:
+                    values["monitor_mode"] = "precise"
         values["team_passenger_count"] = (
             str(raw_team).lower() if isinstance(raw_team, bool) else str(raw_team).strip()
         )

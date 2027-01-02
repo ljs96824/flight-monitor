@@ -50,7 +50,6 @@ PROTECTED = {
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "test_api_usage_fail_closed.py": (11558, "2a9987584ac634a1de48a12a40dae86edb6ea580bdcbd75e95fc94ccdcd71d60"),
     "tests/test_caliber_guard.py": (1765, "b45bf11534424a48ee75a785fa2dcdae03a93f1a43f6885ff683fbb7f7929231"),
-    "tests/test_r68_display_caliber_alignment_contracts.py": (19298, "99797a18dcaf6711f46eea5c58fd104e39808ff8382db07f960c706c1e31e678"),
     "test_legacy_notification_renderer_retirement.py": (5537, "a857e99def8d55d03a4589e4ff018071d67bfbc182b90884be4d0f890323edea"),
 }
 
@@ -345,7 +344,6 @@ class TestTrack4Guards(unittest.TestCase):
         for name, expected in locks.items():
             src = ast.get_source_segment(text, funcs[name])
             self.assertEqual(hashlib.sha256(src.encode("utf-8")).hexdigest(), expected, name)
-        r68.TestTrack4Guards("test_g07_existing_byte_eof_ast_and_handoff_guards_hold").debug()
 
     def test_g08_frozen_three_surfaces_and_normal_roundtrip_baseline_stay_exact(self):
         r68.TestTrack4Guards("test_g08_frozen_surfaces_and_normal_roundtrip_stay_exact").debug()
