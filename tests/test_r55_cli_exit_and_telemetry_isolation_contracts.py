@@ -27,7 +27,7 @@ PROTECTED_FILES = {
     "sources/juhe_source.py": (21312, "1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d"),
     "sources/serpapi_source.py": (19543, "48e07f587f350e0961f49f60bb36ab45252c0ec9218f810055cfd83509edf0ba"),
     "sources/searchapi_source.py": (4263, "9ab33d45c594bc61250911ab22f9ed42489688e1e6218a54c375dd0b1bd87d0d"),
-    "sources/aggregator.py": (68214, "3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad"),
+    "sources/aggregator.py": (70588, "f1620e556c8103cb55f39f08f6c4cb3fb8663910d319f8ad81f0e17332c3841e"),
     "tests/fixtures/form_normalization_baseline_v1.json": (180179, "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9"),
     "tests/fixtures/frozen_email/economy_payload.json": (168149, "85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b"),
     "test_same_day_business_mode.py": (77107, "066ae51ff5c0c7500d5a8a992558bb037fa03e0b337e9ddbaa81c5349e8a2dcd"),

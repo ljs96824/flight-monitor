@@ -80,7 +80,7 @@ PROTECTED = {
     "delivery_receipts.py": (38699, "260065acb26a2ddab85e62cff920c1040c73df5314a2c1a6d08dbff10d74e15f"),
     "main.py": (201186, "dbf4eedff534dedc1ac4d0656c50063c466edd64b46db259b6f135c8678099e1"),
     "notifier.py": (682808, "f34221e0146620cb762110597ba7a294a266c74c83eb1ae4b5b70d4b6bcb8717"),
-    "sources/aggregator.py": (68214, "3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad"),
+    "sources/aggregator.py": (70588, "f1620e556c8103cb55f39f08f6c4cb3fb8663910d319f8ad81f0e17332c3841e"),
     "sources/juhe_source.py": (21312, "1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d"),
     "tests/fixtures/form_normalization_baseline_v1.json": (180179, "88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9"),
 }

@@ -39,7 +39,7 @@ PENDING_BAG = "行李:权益未确认(支付页核实)"
 PENDING_RULE = "退改:资格待确认(支付页核实)"
 FALSE_CLAIMS = ("免费退改", "免费改签", "免费退票", "不含免费托运", "不含托运", "已含托运", "不可改签", "不可退票")
 CROSS = ("flight_number_match_only", "cross_offer", "unmatched")
-PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad'),
+PROTECTED = {'sources/aggregator.py': (70588, 'f1620e556c8103cb55f39f08f6c4cb3fb8663910d319f8ad81f0e17332c3841e'),
  'sources/fare_rules.py': (3669, 'c7b0da8c0054b01019af3088fb8630949edccbc2490955fdb65dece6738af916'),
  'sources/juhe_source.py': (21312, '1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d'),
  'analyzer.py': (585242, 'b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae'),

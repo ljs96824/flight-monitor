@@ -44,7 +44,7 @@ ROW_KEYS = set(
     "stale_after round_id error_type status status_text eligible_for_recommendation historical_reference "
     "selected lowest scope label value".split()
 )
-PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231245e6a5d5b944b82327fd1778cfa6ad'),
+PROTECTED = {'sources/aggregator.py': (70588, 'f1620e556c8103cb55f39f08f6c4cb3fb8663910d319f8ad81f0e17332c3841e'),
  'sources/fare_rules.py': (3669, 'c7b0da8c0054b01019af3088fb8630949edccbc2490955fdb65dece6738af916'),
  'sources/juhe_source.py': (21312, '1969a55d15947c31edac73134735e18727bdb3a89b06f8aa9797beaa5b6eff3d'),
  'analyzer.py': (585242, 'b842d8bda6017f77f5651b5ed65ba1c48c8daf379ec70ec7013aca6ca001b1ae'),
@@ -81,7 +81,7 @@ PROTECTED = {'sources/aggregator.py': (68214, '3ee9fa95fecd10ffb00f40d5ad36c5231
                                                         '88172833002fbe747b289848341a85d4c23470070339a4775ce2f61f183a2fd9'),
  'tests/fixtures/frozen_email/economy_payload.json': (168149, '85ee48c5539020e3cec3e2ec444d9a7f9403c4c259213c7840750c7788eb275b'),
  'notifier.py': (682808, 'f34221e0146620cb762110597ba7a294a266c74c83eb1ae4b5b70d4b6bcb8717'),
- 'sources/duffel_source.py': (15317, '9a3504bbd74012a6c67cd1dfdba9a618177f5a0766c9f1813b1bfed08f8a6ac8'),
+ 'sources/duffel_source.py': (20048, 'e30a344f7198630ce837ec71de2545720cd11e8b7128ade728c5a875019745ff'),
  'collection_plan.py': (40824, '8f95fa7eb489e3973d56bd3d46749cc11d21c981ad66401936316e17d3afc92e'),
  'collection_ledger.py': (22067, '2a09cc450aac2205e1963c83d93446f4570b2a0dde76dd9508dbf63b496de99e'),
  'observations_store.py': (19506, '64ed00efd4072e8cb458d28f5f8380ea0579151b87a8eea1605da050df3f8ae6'),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from datetime import datetime
@@ -10,10 +11,49 @@ from decimal import Decimal, InvalidOperation
 import httpx
 
 import flight_time
+from atomic_json_store import replace_lone_surrogates
+from log_utils import redact_text, safe_log
 from sources.base import FlightSource
 
 
 DUFFEL_URL = "https://api.duffel.com/air/offer_requests"
+
+
+def _sanitize_duffel_text(text, token):
+    text = str(text)
+    if token:
+        text = text.replace(token, "***")
+    text = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer ***", text)
+    text = re.sub(r"(?i)\b((?:access_|duffel_)?token|api_key|authorization)\s*=\s*[^\s,;&]+", r"\1=***", text)
+    return redact_text(text)
+
+
+def _clean_response(value, token):
+    # Raw responses can be persisted too, including errors echoed by the provider.
+    if isinstance(value, dict):
+        return {key: _clean_response(item, token) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clean_response(item, token) for item in value]
+    if isinstance(value, str):
+        return _sanitize_duffel_text(value, token)
+    return value
+
+
+def _amount(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        amount = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
+def _dict_items(items):
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict):
+                yield item
 
 
 def _duffel_positive_allowance(value):
@@ -61,10 +101,10 @@ def _format_time(value) -> str:
 
 
 def _duration_minutes(value) -> int:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return 0
     if isinstance(value, (int, float)):
-        return int(value)
+        return int(value) if value >= 0 and (isinstance(value, int) or math.isfinite(value)) else 0
 
     text = str(value)
     match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?", text)
@@ -111,40 +151,96 @@ class DuffelSource(FlightSource):
         }
 
         response = httpx.post(DUFFEL_URL, json=payload, headers=headers, timeout=30)
-        print(f"[Duffel] 状态码: {response.status_code}")
+        safe_log(f"[Duffel] 状态码: {response.status_code}")
         response.raise_for_status()
 
-        results = response.json()
-        offers = (results.get("data") or {}).get("offers") or []
-        flights = []
-        for offer in offers:
-            flight = self._parse_offer(offer, cabin_class)
-            if flight:
-                flights.append(flight)
-
-        return {
-            "flights": sorted(flights, key=lambda item: item["price"]),
-            "raw_result_count": len(offers),
-            "price_insights": None,
-            "source": self.name,
-            "raw": results,
+        result = {
+            "flights": [], "raw_result_count": 0, "invalid_offer_count": 0,
+            "price_insights": None, "source": self.name, "source_status": "failed", "raw": {},
         }
+        try:
+            raw_json = response.json()
+        except ValueError as exc:
+            reason = "响应JSON解析失败"
+            error = _sanitize_duffel_text(exc, self.token) or reason
+            safe_log(f"[Duffel] {reason}: {error[:180]}")
+            return {**result, "error": error, "reason": reason}
+
+        results, replaced = replace_lone_surrogates(raw_json)
+        if replaced:
+            safe_log(f"[Duffel] 已清洗孤立代理项: {replaced}")
+        if isinstance(results, dict):
+            result["raw"] = _clean_response(results, self.token)
+        else:
+            result["raw"] = {"invalid_root_type": type(results).__name__}
+        data = result["raw"].get("data")
+        offers = data.get("offers") if isinstance(data, dict) else None
+        if not isinstance(offers, list):
+            reason = "响应结构异常：缺少有效的 data.offers 列表"
+            safe_log(f"[Duffel] {reason}")
+            return {**result, "error": reason, "reason": reason}
+        if not offers:
+            return {**result, "source_status": "empty", "reason": "HTTP成功但空结果"}
+
+        flights = []
+        for index, offer in enumerate(offers):
+            try:
+                flight = self._parse_offer(offer, cabin_class)
+                if flight is not None:
+                    flights.append(flight)
+                    continue
+                reason = "invalid_offer"
+            except Exception as exc:
+                reason = type(exc).__name__
+            identifier = offer.get("id") if isinstance(offer, dict) else None
+            offer_id = identifier if isinstance(identifier, str) else "-"
+            safe_log(f"[Duffel] 跳过坏报价 index={index} offer_id={ascii(offer_id)[:64]} reason={reason}")
+
+        invalid = len(offers) - len(flights)
+        result.update(raw_result_count=len(offers), invalid_offer_count=invalid)
+        if not flights:
+            reason = "HTTP成功但无有效报价"
+            return {**result, "error": f"{reason}(invalid={invalid}/{len(offers)})", "reason": reason}
+        return {**result, "source_status": "success", "flights": sorted(flights, key=lambda item: item["price"])}
 
     def _parse_offer(self, offer: dict, cabin_class: str = "economy") -> dict | None:
+        if not isinstance(offer, dict):
+            return None
+        price = _amount(offer.get("total_amount"))
+        slices = offer.get("slices")
+        if not price or not isinstance(slices, list) or not slices:
+            return None
+        currency = offer.get("total_currency")
+        if currency is None or isinstance(currency, (bool, dict, list)):
+            currency = ""
         segments = []
         raw_times = []
-        slices = offer.get("slices") or []
 
+        # Reject a broken itinerary as a unit; dropping one leg can invent a nonstop flight.
         for offer_slice in slices:
+            legs = offer_slice.get("segments") if isinstance(offer_slice, dict) else None
+            if not isinstance(legs, list) or not legs:
+                return None
             fare_brand_name = offer_slice.get("fare_brand_name") or "Economy"
-            for segment in offer_slice.get("segments") or []:
+            for segment in legs:
+                if not isinstance(segment, dict):
+                    return None
+                if any(segment.get(k) is not None and not isinstance(segment[k], dict)
+                       for k in ("marketing_carrier", "origin", "destination", "aircraft")):
+                    return None
+                if segment.get("passengers") is not None and not isinstance(segment["passengers"], list):
+                    return None
                 carrier = segment.get("marketing_carrier") or {}
                 origin = segment.get("origin") or {}
                 destination = segment.get("destination") or {}
-                flight_no = (
-                    f"{carrier.get('iata_code', '')} "
-                    f"{segment.get('marketing_carrier_flight_number', '')}"
-                ).strip()
+                number = segment.get("marketing_carrier_flight_number")
+                if not isinstance(number, (str, int)) or isinstance(number, bool):
+                    number = ""
+                number = str(number).strip()
+                airports = (origin.get("iata_code"), destination.get("iata_code"))
+                if not number and not any(isinstance(code, str) and code.strip() for code in airports):
+                    return None
+                flight_no = f"{carrier.get('iata_code') or ''} {number}".strip() if number else ""
                 dep_time = _format_time(segment.get("departing_at"))
                 arr_time = _format_time(segment.get("arriving_at"))
                 raw_times.append((segment.get("departing_at"), segment.get("arriving_at")))
@@ -225,8 +321,8 @@ class DuffelSource(FlightSource):
         }
 
         return {
-            "price": float(offer.get("total_amount")),
-            "currency": offer.get("total_currency", ""),
+            "price": price,
+            "currency": str(currency),
             "segments": segments,
             "layovers": layovers,
             "flight_nos": flight_nos,
@@ -260,10 +356,10 @@ class DuffelSource(FlightSource):
 
     def _baggage_info(self, slices: list[dict]) -> list[dict]:
         baggage = []
-        for offer_slice in slices:
-            for segment in offer_slice.get("segments") or []:
-                for passenger in segment.get("passengers") or []:
-                    if not isinstance(passenger, dict) or not isinstance(passenger.get("baggages"), list):
+        for offer_slice in _dict_items(slices):
+            for segment in _dict_items(offer_slice.get("segments")):
+                for passenger in _dict_items(segment.get("passengers")):
+                    if not isinstance(passenger.get("baggages"), list):
                         continue
                     for bag in passenger.get("baggages") or []:
                         if not isinstance(bag, dict):
@@ -348,27 +444,26 @@ class DuffelSource(FlightSource):
             "seat_currency": None,
         }
 
-        for offer_slice in offer.get("slices") or []:
-            for segment in offer_slice.get("segments") or []:
-                passengers = segment.get("passengers") or [{}]
-                passenger = passengers[0] if passengers else {}
-                cabin = passenger.get("cabin_class", "economy")
+        for offer_slice in _dict_items(offer.get("slices")):
+            for segment in _dict_items(offer_slice.get("segments")):
+                passengers = segment.get("passengers")
+                first = passengers[0] if isinstance(passengers, list) and passengers else None
+                passenger = first if isinstance(first, dict) else {}
+                cabin = passenger.get("cabin_class")
                 cabin_name = passenger.get("cabin_class_marketing_name", "")
-                seat_info["cabin_class"] = cabin
+                seat_info["cabin_class"] = cabin if isinstance(cabin, str) and cabin.strip() else "economy"
                 if cabin_name:
                     seat_info["cabin_class_name"] = cabin_name
 
-        for service in offer.get("available_services") or []:
+        for service in _dict_items(offer.get("available_services")):
             if service.get("type") != "seat":
                 continue
 
             seat_info["seat_selectable"] = True
             amount = service.get("total_amount")
-            if amount:
-                seat_info["seat_price"] = float(amount)
-                seat_info["seat_currency"] = service.get("total_currency", "CNY")
-                seat_info["seat_free"] = float(amount) == 0
-            else:
-                seat_info["seat_free"] = True
+            price = _amount(amount)
+            seat_info["seat_price"] = price
+            seat_info["seat_currency"] = str(service.get("total_currency") or "CNY") if price is not None else None
+            seat_info["seat_free"] = amount is None or amount == "" or price == 0
 
         return seat_info
